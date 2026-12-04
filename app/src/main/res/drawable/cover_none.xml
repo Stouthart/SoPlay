@@ -1,0 +1,14 @@
+<!-- What stands where a cover would: the panel's grey with a note on it. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/panel" />
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/ic_note"
+        android:bottom="12dp"
+        android:left="12dp"
+        android:right="12dp"
+        android:top="12dp" />
+</layer-list>

@@ -1,0 +1,6 @@
+<!-- The line between a list's rows: 1dp of the page's ground. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/bg" />
+    <size android:height="1dp" />
+</shape>

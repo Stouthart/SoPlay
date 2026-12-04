@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One page at a time, and over its foot the mini player; with Android's own views and shapes: no library. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true">
+
+    <nl.stouthart.soplay.Behind
+        android:id="@+id/pages"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- The mini player, frosted glass over the page's foot while there is a track: how far it is as a line on its
+         top edge, the cover a gap (16dp) under that and above the screen's foot, the title with the artist and
+         album, and the controls at the end, 40dp each and 8dp apart. A tap on the track opens Now Playing. Hidden
+         with no track, and under Now Playing itself. -->
+    <nl.stouthart.soplay.Glass
+        android:id="@+id/dock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/dock_line"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="2dp"
+            android:importantForAccessibility="no"
+            android:progressDrawable="@drawable/line" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="15dp"
+            android:paddingBottom="16dp">
+
+            <LinearLayout
+                android:id="@+id/dock_now"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="@string/now_playing"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/dock_art"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:importantForAccessibility="no"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/cover_none" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/dock_title"
+                        style="@style/RowTitle" />
+
+                    <TextView
+                        android:id="@+id/dock_by"
+                        style="@style/Meta" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <ImageView
+                android:id="@+id/dock_previous"
+                style="@style/Icon"
+                android:layout_marginStart="12dp"
+                android:contentDescription="@string/previous"
+                android:src="@drawable/ic_previous" />
+
+            <ImageView
+                android:id="@+id/dock_play"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/circle"
+                android:contentDescription="@string/play"
+                android:focusable="true"
+                android:padding="9dp"
+                android:src="@drawable/ic_play" />
+
+            <ImageView
+                android:id="@+id/dock_next"
+                style="@style/Icon"
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/next"
+                android:src="@drawable/ic_next" />
+        </LinearLayout>
+    </nl.stouthart.soplay.Glass>
+</FrameLayout>

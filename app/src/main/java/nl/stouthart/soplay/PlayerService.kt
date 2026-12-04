@@ -1,0 +1,173 @@
+package nl.stouthart.soplay
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.net.wifi.WifiManager
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+
+private const val CHANNEL = "player"
+
+/**
+ * What keeps the app going with the screen off: there, in the foreground, while a track is loaded or the room is on
+ * (App.wanted), and gone otherwise. While the room is on it is the speaker too: the server controllers talk to, and
+ * the answer to their search. The player itself is the app's, and outlives it.
+ */
+class PlayerService : Service() {
+    private val app get() = application as App
+    private lateinit var speaker: Speaker
+
+    /** The server couldn't take its port. */
+    var portTaken = false
+        private set
+
+    private var serving = false // The room is on here: the server and the search's answer are up, or the port was taken
+    private var listening = false // For Android's warning below
+    private val server = Server(::document) { speaker.handle(it) }
+    private val search = Ssdp { speaker.found(it) }
+
+    // Wi-Fi hands a search of the network on to the app only while this is held.
+    private val multicast by lazy {
+        applicationContext.getSystemService(WifiManager::class.java).createMulticastLock("soplay:search").apply {
+            setReferenceCounted(false)
+        }
+    }
+    private val wake by lazy {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "soplay:playing").apply {
+            setReferenceCounted(false)
+        }
+    }
+
+    // Android's warning that sound may move to the phone's speaker. The pause takes its turn with other commands.
+    // It stays paused until play.
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = app.player.outputGoing()
+    }
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        speaker = Speaker(this, app.id, app.player)
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW))
+        // In the foreground from here, not from the start command that follows: an end that comes in between, as for
+        // a track that fails at once, then finds a service Android has what it asks of.
+        if (!foreground()) return
+        registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_NOT_EXPORTED)
+        listening = true
+        app.service = this
+    }
+
+    override fun onStartCommand(i: Intent?, flags: Int, startId: Int): Int {
+        if (app.service !== this || !app.wanted) { // Refused in onCreate, or no longer wanted by the time it started
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        update()
+        app.listener?.run()
+        return START_NOT_STICKY
+    }
+
+    /** False where Android refuses it, as a start from the background: the service ends. */
+    private fun foreground(): Boolean = try {
+        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "startForeground", e)
+        stopSelf()
+        false
+    }
+
+    /**
+     * After a change of what plays, of the room setting or of Media controls, on the main thread: the speaker is up
+     * while the room is on, the device awake while a track plays, and the notification says what plays.
+     */
+    fun update() {
+        val room = Room.get(this)
+        if (room != serving) {
+            serving = room
+            if (room) {
+                portTaken = !server.start()
+                if (!portTaken) {
+                    multicast.acquire()
+                    search.start()
+                }
+            } else {
+                silent()
+            }
+        }
+        // Awake while a track loads or plays; a command still wakes the device while it sleeps.
+        val state = app.player.state
+        val busy = state == PlayState.LOADING || state == PlayState.PLAYING
+        if (busy && !wake.isHeld) wake.acquire(12 * 60 * 60 * 1000L) else if (!busy && wake.isHeld) wake.release()
+        foreground() // The notification's text, renewed; after the session, which the media controls show
+    }
+
+    /** The speaker goes: no answer to a search, no server. */
+    private fun silent() {
+        search.stop()
+        if (multicast.isHeld) multicast.release()
+        server.stop()
+        portTaken = false
+    }
+
+    /**
+     * The app swiped away from the recent apps, with the room off and nothing playing: a track left paused lets go of
+     * its output, its place kept, and with that this ends. A room that is on stays on, and so does what plays.
+     */
+    override fun onTaskRemoved(root: Intent?) {
+        val state = app.player.state
+        if (!Room.get(this) && state == PlayState.PAUSED) app.player.rest()
+    }
+
+    override fun onDestroy() {
+        if (app.service === this) app.service = null
+        if (serving) silent()
+        if (listening) unregisterReceiver(noisy)
+        if (wake.isHeld) wake.release()
+        app.listener?.run()
+        super.onDestroy()
+    }
+
+    /**
+     * What a controller gets for a plain GET: the room's description, or the cover of one of the library's tracks,
+     * which is a file in the Music folder: no other file of the device has a cover here.
+     */
+    private fun document(path: String): Document? {
+        if (path == Speaker.DESCRIPTION) return Document(speaker.description().toByteArray(), XML)
+        val track = coverTrack(path) ?: return null
+        val id = trackId(track) ?: return null
+        if (!MusicFolder.get(this).holds(this, setOf(id))) return null
+        return localCoverFile(this, track)?.let { Document(it, "image/jpeg") }
+    }
+
+    private fun notification(): Notification {
+        val player = app.player
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val stopped = player.state == PlayState.STOPPED
+        val title = didl(player.meta, "dc:title")
+        val n = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_speaker)
+            .setContentTitle(if (stopped || title == null) getString(R.string.ready) else title)
+            .setContentIntent(open)
+            .setOnlyAlertOnce(true)
+        // Android's media controls, where chosen: it shows them for a notification of this style that names the
+        // session, and takes the track, the time and the buttons from the session. Not while nothing plays.
+        if (!stopped && MediaControls.get(this)) {
+            n.setStyle(Notification.MediaStyle().setMediaSession(app.presence.token))
+            player.artSmall?.let { n.setLargeIcon(it) }
+        }
+        return n.build()
+    }
+}

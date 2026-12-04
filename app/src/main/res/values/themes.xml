@@ -1,0 +1,154 @@
+<resources>
+    <style name="Theme.SoPlay" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:colorAccent">@color/accent_text</item> <!-- Dialog buttons' text. -->
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text2</item>
+        <!-- Roboto for all text, by its own name: a device's theme may put its own font under "sans-serif". -->
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
+        <!-- Android 14 only: from 15 the screen runs behind the bars, and Android ignores these. -->
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+    </style>
+
+    <style name="Card">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@drawable/card</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:padding">20dp</item>
+    </style>
+
+    <!-- A page's name, in its head. -->
+    <style name="Heading">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">22sp</item>
+    </style>
+
+    <!-- A settings card's title. -->
+    <style name="Title">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">20sp</item>
+    </style>
+
+    <!-- A setting's name, on a settings card. -->
+    <style name="Label">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <!-- A choice in a row of them (Choices): its name over the row's track, or over the pill when chosen. -->
+    <style name="Segment">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:foreground">@drawable/press</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingHorizontal">6dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">14sp</item> <!-- At most: Settings shrinks Appearance's three when one doesn't fit. -->
+    </style>
+
+    <!-- A round icon button: 40dp, its 22dp glyph on the panel's grey. -->
+    <style name="Icon">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:background">@drawable/round</item>
+        <item name="android:focusable">true</item>
+        <item name="android:padding">9dp</item>
+    </style>
+
+    <!-- A flat one, the glyph alone: a switch, as Shuffle and Repeat, in the accent while it is on. -->
+    <style name="Icon.Flat">
+        <item name="android:background">@drawable/flat</item>
+    </style>
+
+    <!-- A row's name, in a list and in the mini player: one line, in a line's room of 22sp. -->
+    <style name="RowTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:minHeight">22sp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <!-- The small grey line under a name, and a time: one line, in a line's room of 19sp. -->
+    <style name="Meta">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:minHeight">19sp</item>
+        <item name="android:textColor">@color/text2</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <!-- A list whose rows are one card that scrolls under the page's head and the mini player: a line of the
+         page's ground between its rows, which have the card's ground themselves (Rows). -->
+    <style name="List">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:clipToPadding">false</item>
+        <item name="android:divider">@android:color/transparent</item>
+        <item name="android:dividerHeight">1dp</item>
+        <item name="android:listSelector">@android:color/transparent</item>
+        <item name="android:paddingBottom">16dp</item>
+        <item name="android:scrollbarStyle">outsideOverlay</item>
+    </style>
+
+    <!-- Albums as tiles, 150dp wide or what fills the row, a gap (16dp) between them and around them. -->
+    <style name="Tiles">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:clipToPadding">false</item>
+        <item name="android:columnWidth">150dp</item>
+        <item name="android:drawSelectorOnTop">true</item>
+        <item name="android:horizontalSpacing">16dp</item>
+        <item name="android:numColumns">auto_fit</item>
+        <item name="android:paddingBottom">16dp</item>
+        <item name="android:paddingLeft">16dp</item>
+        <item name="android:paddingRight">16dp</item>
+        <item name="android:scrollbarStyle">outsideOverlay</item>
+        <item name="android:stretchMode">columnWidth</item>
+        <item name="android:verticalSpacing">16dp</item>
+    </style>
+
+    <style name="Button">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:minWidth">120dp</item>
+        <item name="android:paddingHorizontal">24dp</item>
+        <item name="android:background">@drawable/button</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/on_accent</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+</resources>

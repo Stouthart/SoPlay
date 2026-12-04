@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A row of a list: a 48dp picture, 9dp from the card's sides and 8dp from the row's edges, the name with a line
+     under it, and a time at the end, a gap (16dp) from the card's side; each there only where the list has it. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clipToOutline="true"
+    android:foreground="?android:attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="64dp"
+    android:orientation="horizontal"
+    android:paddingHorizontal="9dp"
+    android:paddingVertical="8dp">
+
+    <ImageView
+        android:id="@+id/art"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/title"
+            style="@style/RowTitle" />
+
+        <TextView
+            android:id="@+id/meta"
+            style="@style/Meta" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/end"
+        style="@style/Meta"
+        android:layout_width="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="7dp" />
+</LinearLayout>

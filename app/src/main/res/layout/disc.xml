@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The line over each disc's tracks, in an album of several: at the track names' edge. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/Meta"
+    android:paddingHorizontal="20dp"
+    android:paddingVertical="10dp" />

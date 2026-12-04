@@ -1,0 +1,14 @@
+<!-- What stands for an artist in a list: the glyph on the panel's grey, as a cover's place without one. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/panel" />
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/ic_person"
+        android:bottom="12dp"
+        android:left="12dp"
+        android:right="12dp"
+        android:top="12dp" />
+</layer-list>

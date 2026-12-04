@@ -1,0 +1,86 @@
+<resources>
+    <string name="app_name" translatable="false">SoPlay</string>
+
+    <!-- The library. -->
+    <!-- After the level above in a head's trail, a space on either side -->
+    <string name="trail_sep" translatable="false">\u00A0›\u00A0</string>
+    <string name="albums">Albums</string>
+    <string name="artists">Artists</string>
+    <string name="songs">Songs</string>
+    <string name="genres">Genres</string>
+    <string name="unknown">Unknown</string> <!-- An artist or a genre a file doesn't tell. -->
+    <string name="various_artists">Various artists</string>
+    <plurals name="album_count">
+        <item quantity="one">%1$d album</item>
+        <item quantity="other">%1$d albums</item>
+    </plurals>
+    <plurals name="track_count">
+        <item quantity="one">%1$d track</item>
+        <item quantity="other">%1$d tracks</item>
+    </plurals>
+    <string name="minutes">%1$d min</string>
+    <string name="hours">%1$d h %2$d min</string>
+    <string name="disc">Disc %1$d</string>
+    <string name="loading">Loading…</string>
+    <string name="need_access">SoPlay plays the music on this device</string>
+    <string name="allow_access">Allow access</string>
+    <string name="no_music">No music in %1$s</string>
+    <string name="no_index">Couldn\'t read Android\'s music index</string>
+    <string name="try_again">Try again</string>
+    <string name="not_a_folder">Choose a folder on this device</string>
+
+    <!-- The player. -->
+    <string name="now_playing">Now Playing</string>
+    <string name="queue">Queue</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="previous">Previous</string>
+    <string name="next">Next</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="repeat">Repeat</string>
+    <string name="position">Position</string> <!-- The time bar, for TalkBack. -->
+    <string name="back">Back</string>
+    <string name="back_to">Back to %1$s</string> <!-- The level above in a head, for TalkBack. -->
+    <string name="format">%1$s %2$s %3$d-bit</string> <!-- FLAC 44.1 kHz 16-bit -->
+    <string name="format_rated">%1$s %2$d kb/s %3$s</string> <!-- MP3 320 kb/s 44.1 kHz -->
+    <string name="format_unrated">%1$s %2$s</string> <!-- AAC 44.1 kHz -->
+    <!-- What the output behind the stream runs at: the direct one, at the track's own rate; or Android's mixer, at
+         that same rate, or at its own, which shows in the warning colour: the rate under the track's own says it
+         all. No promise beyond Android: a Bluetooth codec at another rate still resamples after it. -->
+    <string name="direct_at">Direct %1$s</string>
+    <string name="output_at">Output %1$s</string>
+    <plurals name="underruns">
+        <item quantity="one">%1$d underrun</item>
+        <item quantity="other">%1$d underruns</item>
+    </plurals>
+    <string name="failed">Couldn\'t play that</string>
+
+    <!-- Settings. -->
+    <string name="settings">Settings</string>
+    <string name="music_library">Music library</string>
+    <string name="music_folder">Music folder</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="rescan">Rescan</string>
+    <string name="scanning">Scanning…</string>
+    <string name="found">%1$s · %2$s</string> <!-- 1,234 tracks · 98 albums -->
+    <string name="sonos_room">Sonos room</string>
+    <string name="off">Off</string>
+    <string name="on">On</string>
+    <string name="ready">Ready for a controller</string>
+    <string name="port_taken">Port %1$d is in use by another app</string>
+    <string name="no_network">No Wi-Fi</string>
+    <string name="no_local_network">Allow local network access</string> <!-- The Sonos app's words for it. -->
+    <string name="app_settings">App settings</string> <!-- Sonos's is "App preferences". -->
+    <string name="read_ahead">Read-ahead buffer</string>
+    <string name="kb">%1$d KB</string>
+    <string name="mb">%1$d MB</string>
+    <string name="resync_delay">Resync delay</string>
+    <string name="ms">%1$d ms</string>
+    <string name="media_controls">Media controls</string> <!-- Android's name for its player. -->
+    <string name="appearance">Appearance</string>
+    <string name="system">System</string> <!-- Follows the device. -->
+    <string name="light">Light</string>
+    <string name="dark">Dark</string>
+
+    <string name="copyright" translatable="false">SoPlay %1$s · Copyright © 2026 Stouthart</string>
+</resources>

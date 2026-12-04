@@ -1,0 +1,12 @@
+<resources>
+    <!-- A page's head: 10dp, the row of 40dp buttons, 10dp and its 1dp line; the library's has its choices in it
+         too, 40dp and 10dp more. What scrolls under a head starts a gap (16dp) below it. -->
+    <dimen name="under_head">77dp</dimen>
+    <dimen name="under_library_head">127dp</dimen>
+    <!-- The mini player: its 2dp line, 15dp, the 48dp cover, 16dp. -->
+    <dimen name="dock">81dp</dimen>
+    <!-- Now Playing's column with its margins: wider on a screen too narrow for more, three tiles on a wide one. -->
+    <dimen name="now_wide">560dp</dimen>
+    <!-- A list or an album with its margins: six tiles' width at most. -->
+    <dimen name="list_wide">1012dp</dimen>
+</resources>

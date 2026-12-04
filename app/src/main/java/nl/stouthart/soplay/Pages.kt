@@ -1,0 +1,774 @@
+package nl.stouthart.soplay
+
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Paint
+import android.media.AudioManager
+import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.util.TypedValue
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.SeekBar
+import android.widget.TextView
+import java.util.Locale
+
+/** "44.1 kHz", "96 kHz": with a point whatever the device's language, as a rate is written everywhere. */
+fun khz(hz: Int) = if (hz % 1000 == 0) "${hz / 1000} kHz" else "${hz / 1000.0} kHz"
+
+/** 225000 as "3:45", and from an hour on as "1:02:03": plain digits in any language. */
+fun time(ms: Long): String {
+    val s = ms / 1000
+    return if (s < 3600) String.format(Locale.ROOT, "%d:%02d", s / 60, s % 60) else String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+}
+
+/** The formats that hold the music as it was recorded: their names show in green. */
+private val LOSSLESS = setOf("FLAC", "ALAC", "WAV", "PCM", "AIFF")
+
+/** The artist and the album a description names, as "Artist · Album"; "" where it names neither. */
+fun by(meta: String) = listOfNotNull(didl(meta, "dc:creator"), didl(meta, "upnp:album")).joinToString(" · ")
+
+/** The track's name: its title, or its address where its description has none. */
+fun Player.title() = didl(meta, "dc:title") ?: uri
+
+fun Player.by() = by(meta)
+
+/** The track's length: as the player found it while the track is loaded, else as its description says; 0 for none. */
+fun Player.lengthMs() = durationMs.takeIf { it > 0 } ?: didlDuration(meta)
+
+/** A button that can be tapped, or one that is dimmed and can't: as Next at the queue's end. */
+fun View.able(on: Boolean) {
+    isEnabled = on
+    alpha = if (on) 1f else 0.38f
+}
+
+/**
+ * A page of the screen: its views, made once, and what it shows of the player and the library each time one of them
+ * changes. [key] names it in the screen's saved state.
+ */
+abstract class Page(protected val a: MainActivity, layout: Int, val key: String) {
+    val view: View = a.layoutInflater.inflate(layout, a.pages, false)
+    private val feet = ArrayList<Pair<View, Int>>() // What scrolls here, each with the room under its last row
+    private var trails = false // Its head has the level above before its name
+
+    init {
+        view.findViewById<Glass>(R.id.head).behind = view.findViewById(R.id.behind) // Its head is glass over the rest
+    }
+
+    /** The mini player shows over its foot. */
+    open val docked get() = true
+
+    /** [v] scrolls under the mini player: while that shows, it has as much more room under its last row. */
+    protected fun scrolls(v: View) {
+        feet.add(v to v.paddingBottom)
+    }
+
+    /** The mini player takes [dock] pixels of the page's foot; 0 without it. */
+    fun foot(dock: Int) {
+        for ((v, own) in feet) if (v.paddingBottom != own + dock) v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, own + dock)
+    }
+
+    /** What plays, the library or a setting changed. */
+    open fun show() = Unit
+
+    /** The time moved on. */
+    open fun tick() = Unit
+
+    protected fun <T : View> find(id: Int): T = view.findViewById(id)
+
+    /** What a page opened over this one has as the level above in its head; null for none. */
+    open val name: CharSequence? get() = null
+
+    /** Whether the page shows what [library] has of it: not an album or a list that is another there, or gone. */
+    open fun current(library: Library) = true
+
+    /**
+     * The page shows over one named [name]: on a page with a trail that is the level above in its head, before its
+     * own name, and a tap on it goes back there. Not on a screen too narrow for both names: the page's own alone.
+     */
+    fun above(name: CharSequence?) {
+        val has = trails && name != null && a.resources.configuration.screenWidthDp >= BOTH_DP
+        find<TextView>(R.id.above).apply {
+            shown = has
+            text = name
+            contentDescription = if (has) a.getString(R.string.back_to, name) else null
+            setOnClickListener { a.close() }
+        }
+        find<View>(R.id.sep).shown = has
+    }
+
+    /**
+     * The page's head: its name, and Back unless it is the first page. With [trail], the level above stands before
+     * the name ([above]).
+     */
+    protected fun head(name: CharSequence?, back: Boolean = true, trail: Boolean = false) {
+        trails = trail
+        find<TextView>(R.id.heading).text = name
+        find<View>(R.id.back).apply {
+            shown = back
+            setOnClickListener { a.close() }
+        }
+    }
+
+    /** The head of the first page: the app's name in green, with its icon before it. */
+    protected fun brand() {
+        find<View>(R.id.mark).shown = true
+        find<View>(R.id.mark_icon).rounded(7)
+        find<TextView>(R.id.heading).setTextColor(a.getColor(R.color.success))
+    }
+
+    /** The button at the head's end. */
+    protected fun action(icon: Int, name: Int, then: () -> Unit) {
+        find<ImageView>(R.id.action).apply {
+            shown = true
+            setImageResource(icon)
+            contentDescription = a.getString(name)
+            setOnClickListener { then() }
+        }
+    }
+}
+
+/** A row's views (row.xml). */
+class Row(val view: View) {
+    val art: ImageView = view.findViewById(R.id.art)
+    val title: TextView = view.findViewById(R.id.title)
+    private val meta: TextView = view.findViewById(R.id.meta)
+    private val end: TextView = view.findViewById(R.id.end)
+
+    private val side = view.paddingLeft
+    private val edge = view.paddingTop
+
+    init {
+        art.rounded(8)
+    }
+
+    /**
+     * Its place in a list of [count] rows that scrolls as one card: the card's ground, with the card's corners and
+     * 1dp more room at the card's top and foot, as a card's edge takes.
+     */
+    fun place(i: Int, count: Int) {
+        val first = i == 0
+        val last = i == count - 1
+        view.setBackgroundResource(
+            when {
+                first && last -> R.drawable.list
+                first -> R.drawable.list_first
+                last -> R.drawable.list_last
+                else -> R.drawable.list_mid
+            },
+        )
+        val more = (view.resources.displayMetrics.density + 0.5f).toInt()
+        view.setPadding(side, edge + if (first) more else 0, side, edge + if (last) more else 0)
+    }
+
+    /** The name, the line under it and the time at the end, each gone where it is ""; [playing] in green. */
+    fun text(name: String, under: String, time: String, playing: Boolean = false) {
+        title.text = name
+        playing(playing)
+        meta.text = under
+        meta.shown = under.isNotEmpty()
+        end.text = time
+        end.shown = time.isNotEmpty()
+    }
+
+    /** The track that plays has its name in green. */
+    fun playing(on: Boolean) = title.setTextColor(view.context.getColor(if (on) R.color.success else R.color.text))
+}
+
+/** A list's rows, one card: [count] of them, each filled by [fill]. */
+class Rows(private val a: MainActivity, private val count: () -> Int, private val fill: (Int, Row) -> Unit) : BaseAdapter() {
+    override fun getCount() = count()
+
+    override fun getItem(i: Int) = i
+
+    override fun getItemId(i: Int) = i.toLong()
+
+    override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+        val row = old?.tag as? Row ?: Row(a.layoutInflater.inflate(R.layout.row, parent, false)).also { it.view.tag = it }
+        row.place(i, count())
+        fill(i, row)
+        return row.view
+    }
+}
+
+/** Albums as tiles: the cover, the title, and under it what [under] says of the album. */
+class Tiles(private val a: MainActivity, private val albums: List<Album>, private val under: (Album) -> String) : BaseAdapter() {
+    private class Tile(view: View) {
+        val art: ImageView = view.findViewById(R.id.art)
+        val title: TextView = view.findViewById(R.id.title)
+        val meta: TextView = view.findViewById(R.id.meta)
+    }
+
+    override fun getCount() = albums.size
+
+    override fun getItem(i: Int) = albums[i]
+
+    override fun getItemId(i: Int) = albums[i].id
+
+    override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+        val view = old ?: a.layoutInflater.inflate(R.layout.tile, parent, false)
+        val tile = view.tag as? Tile ?: Tile(view).also {
+            view.tag = it
+            it.art.rounded(12)
+        }
+        val album = albums[i]
+        a.app.covers.show(tile.art, album)
+        tile.title.text = album.title
+        tile.meta.text = under(album)
+        return view
+    }
+}
+
+/** The grid of [albums], each opening its page. */
+private fun GridView.fill(a: MainActivity, albums: List<Album>, under: (Album) -> String) {
+    adapter = Tiles(a, albums, under)
+    setOnItemClickListener { _, _, i, _ -> a.open(AlbumPage(a, albums[i])) }
+}
+
+private fun Album.year() = if (year > 0) year.toString() else ""
+
+/**
+ * The library, the first page: all albums as tiles, or the artists, the songs or the genres as a list, by the choice
+ * above them, kept as it was left. A tap on a song plays it, with all songs in the queue's place. In its place while
+ * there is nothing to show: why, and the button that mends it.
+ */
+class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
+    private val prefs = a.getSharedPreferences("library", Context.MODE_PRIVATE)
+    private val kinds: Choices = find(R.id.kind)
+    private val tiles: GridView = find(R.id.tiles)
+    private val rows: ListView = find(R.id.rows)
+    private val list = rows.parent as View
+    private val empty: View = find(R.id.empty)
+    private val emptyText: TextView = find(R.id.empty_text)
+    private val emptyAction: TextView = find(R.id.empty_action)
+    private var kind = prefs.getInt("kind", 0).coerceIn(0, 3) // 0 albums, 1 artists, 2 songs, 3 genres
+    private var filled: Library? = null // The library the lists show
+    private var songs: Rows? = null // The songs' list, while it shows
+    private var playing = "" // The track that has its name in green there
+
+    init {
+        head(a.getString(R.string.app_name), back = false)
+        brand()
+        action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
+        scrolls(tiles)
+        scrolls(rows)
+        for (i in 0 until kinds.childCount) kinds.getChildAt(i).setOnClickListener {
+            if (i == kinds.chosen) return@setOnClickListener
+            kind = i
+            prefs.edit().putInt("kind", i).apply()
+            kinds.choose(i, slide = true)
+            filled = null
+            show()
+        }
+        kinds.choose(kind)
+    }
+
+    /** The list that shows: what an album, an artist or a genre opened from it is under. */
+    override val name: CharSequence get() = (kinds.getChildAt(kind) as TextView).text
+
+    override fun show() {
+        val folder = MusicFolder.get(a)
+        val library = a.app.library?.takeIf { it.folder == folder } // Not another folder's, kept where a read failed
+        when {
+            !a.app.allowed -> none(a.getString(R.string.need_access), R.string.allow_access) { a.askMusic() }
+            library == null && a.app.failed && !a.app.reading -> none(a.getString(R.string.no_index), R.string.try_again) {
+                a.app.read()
+                show()
+            }
+            library == null || a.app.reading -> none(a.getString(R.string.loading), 0) {}
+            library.tracks == 0 -> none(a.getString(R.string.no_music, folder.name), R.string.choose_folder) { a.chooseFolder() }
+            else -> lists(library)
+        }
+    }
+
+    /** No library to show: [why], and a button named [action] (0: none) that does [then]. */
+    private fun none(why: String, action: Int, then: () -> Unit) {
+        filled = null
+        songs = null
+        empty.shown = true
+        kinds.shown = false
+        tiles.shown = false
+        list.shown = false
+        emptyText.text = why
+        emptyAction.shown = action != 0
+        if (action != 0) emptyAction.setText(action)
+        emptyAction.setOnClickListener { then() }
+    }
+
+    private fun lists(library: Library) {
+        if (library === filled) { // As it stands, where it was scrolled to
+            if (songs != null && a.player.uri != playing) {
+                playing = a.player.uri
+                songs?.notifyDataSetChanged()
+            }
+            return
+        }
+        filled = library
+        songs = null
+        empty.shown = false
+        kinds.shown = true
+        tiles.shown = kind == 0
+        list.shown = kind != 0
+        if (kind == 0) {
+            tiles.fill(a, library.albums) { it.artist }
+            return
+        }
+        if (kind == 2) {
+            val all = library.songs
+            playing = a.player.uri
+            rows.adapter = Rows(a, { all.size }) { i, row ->
+                val t = all[i]
+                row.art.shown = true
+                a.app.covers.show(row.art, t.id)
+                val by = listOf(t.artist, t.album).filter { it.isNotEmpty() }.joinToString(" · ")
+                row.text(t.title, by, time(t.durationMs), playing = t.uri == playing)
+            }.also { songs = it }
+            rows.setOnItemClickListener { _, _, i, _ ->
+                // The queue takes so many: of more songs than that, those from this one on
+                val from = if (all.size <= Queue.MAX_KEPT) 0 else i
+                a.player.playList(all.subList(from, minOf(all.size, from + Queue.MAX_KEPT)), i - from + 1)
+            }
+            return
+        }
+        val groups = if (kind == 1) library.artists else library.genres
+        val glyph = if (kind == 1) R.drawable.glyph_person else R.drawable.glyph_library
+        val what = if (kind == 1) "artist" else "genre"
+        rows.adapter = Rows(a, { groups.size }) { i, row ->
+            row.art.shown = true
+            row.art.tag = null
+            row.art.setImageResource(glyph)
+            val n = groups[i].albums.size
+            row.text(groups[i].name, a.resources.getQuantityString(R.plurals.album_count, n, n), "")
+        }
+        rows.setOnItemClickListener { _, _, i, _ -> a.open(AlbumsPage(a, what, groups[i])) }
+    }
+}
+
+/** The albums of one artist, with their years, or of one genre, with their artists. [what]: "artist" or "genre". */
+class AlbumsPage(a: MainActivity, private val what: String, private val group: Group) :
+    Page(a, R.layout.page_albums, "$what:${group.name}") {
+    override val name: CharSequence = group.name
+
+    override fun current(library: Library) =
+        (if (what == "artist") library.artists else library.genres).firstOrNull { it.name == group.name }?.same(group) == true
+
+    init {
+        head(group.name, trail = true)
+        action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
+        val tiles: GridView = find(R.id.tiles)
+        tiles.fill(a, group.albums) { if (what == "artist") it.year() else it.artist }
+        scrolls(tiles)
+    }
+}
+
+/**
+ * An album: its cover, what it is, and its tracks, each with its own file's cover. Play plays it from its first
+ * track, a tap on a track from that one: the album takes the queue's place. The track that plays has its name in
+ * green.
+ */
+class AlbumPage(a: MainActivity, private val album: Album) : Page(a, R.layout.page_album, "album:${album.id}") {
+    private val rows = ArrayList<Pair<Track, Row>>()
+
+    override fun current(library: Library) = library.albums.firstOrNull { it.id == album.id }?.same(album) == true
+
+    init {
+        head(album.title, trail = true)
+        action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
+        scrolls(find(R.id.scroll))
+        val art: ImageView = find(R.id.album_art)
+        art.rounded(12)
+        a.app.covers.show(art, album)
+        find<TextView>(R.id.album_title).text = album.title
+        find<TextView>(R.id.album_artist).text = album.artist
+        val n = album.tracks.size
+        val minutes = (album.durationMs / 60_000).toInt()
+        val length = if (minutes < 60) a.getString(R.string.minutes, minutes) else a.getString(R.string.hours, minutes / 60, minutes % 60)
+        find<TextView>(R.id.album_meta).text =
+            listOf(album.year(), a.resources.getQuantityString(R.plurals.track_count, n, n), length).filter { it.isNotEmpty() }.joinToString(" · ")
+        find<View>(R.id.album_play).setOnClickListener { play(1) }
+        val list: LinearLayout = find(R.id.tracks)
+        var disc = album.tracks[0].disc - 1
+        for ((i, t) in album.tracks.withIndex()) {
+            if (album.discs && t.disc != disc) { // A set of discs: each under its own line
+                disc = t.disc
+                list.addView(a.layoutInflater.inflate(R.layout.disc, list, false).also { (it as TextView).text = a.getString(R.string.disc, maxOf(1, disc)) })
+            }
+            val row = Row(a.layoutInflater.inflate(R.layout.row, list, false))
+            row.art.shown = true
+            a.app.covers.show(row.art, t.id)
+            row.text(t.title, if (t.artist != album.artist) t.artist else "", time(t.durationMs))
+            row.view.setOnClickListener { play(i + 1) }
+            list.addView(row.view)
+            rows.add(t to row)
+        }
+    }
+
+    private fun play(place: Int) = a.player.playList(album.tracks, place)
+
+    override fun show() {
+        val uri = a.player.uri
+        for ((t, row) in rows) row.playing(t.uri == uri)
+    }
+}
+
+/**
+ * Now Playing: the cover, the track, its format and what the output does with it, the time bar, which seeks, and the
+ * controls. The queue is behind the button at its head.
+ */
+class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
+    private val art: ImageView = find(R.id.now_art)
+    private val title: TextView = find(R.id.now_title)
+    private val by: TextView = find(R.id.now_by)
+    private val format: TextView = find(R.id.now_format)
+    private val output: TextView = find(R.id.now_output)
+    private val seek: SeekBar = find(R.id.seek)
+    private val times: View = find(R.id.times)
+    private val at: TextView = find(R.id.now_at)
+    private val length: TextView = find(R.id.now_length)
+    private val shuffle: ImageView = find(R.id.shuffle)
+    private val previous: ImageView = find(R.id.previous)
+    private val play: ImageView = find(R.id.play)
+    private val next: ImageView = find(R.id.next)
+    private val repeat: ImageView = find(R.id.repeat)
+    private var held = false // The time bar's knob is under a finger: it stays where that puts it
+
+    override val docked get() = false
+
+    init {
+        head(null)
+        action(R.drawable.ic_queue, R.string.queue) { a.open(QueuedPage(a)) }
+        art.rounded(12)
+        val p = a.player
+        play.setOnClickListener { a.toggle() }
+        previous.setOnClickListener { a.step(-1) }
+        next.setOnClickListener { a.step(1) }
+        // In their turn, as every command: each reads how it stands and sets what follows from that.
+        shuffle.setOnClickListener { p.soon { p.mode = playMode(!p.shuffle, p.repeat) } }
+        repeat.setOnClickListener {
+            p.soon {
+                p.mode = playMode(
+                    p.shuffle,
+                    when (p.repeat) {
+                        "" -> "all"
+                        "all" -> "one"
+                        else -> ""
+                    },
+                )
+            }
+        }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, to: Int, user: Boolean) {
+                if (!user) return
+                at.text = time(to.toLong())
+                if (!held) p.soon { p.seek(to.toLong()) } // By a key: there at once
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                held = true
+            }
+
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                held = false
+                val to = bar.progress.toLong()
+                p.soon { p.seek(to) }
+            }
+        })
+    }
+
+    override fun show() {
+        val p = a.player
+        if (p.uri.isEmpty()) { // Nothing left to show, as with the queue cleared from a controller
+            view.post { a.close(this) }
+            return
+        }
+        title.text = p.title()
+        val names = p.by()
+        by.text = names
+        by.shown = names.isNotEmpty()
+        val picture = p.art
+        if (picture != null) art.setImageBitmap(picture) else art.setImageResource(R.drawable.cover_none)
+        val playing = p.state == PlayState.PLAYING || p.state == PlayState.LOADING
+        play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        play.contentDescription = a.getString(if (playing) R.string.pause else R.string.play)
+        previous.able(p.has(-1))
+        next.able(p.has(1))
+        val on = ColorStateList.valueOf(a.getColor(R.color.accent_text))
+        shuffle.imageTintList = if (p.shuffle) on else null
+        shuffle.isSelected = p.shuffle
+        val again = p.repeat
+        repeat.setImageResource(if (again == "one") R.drawable.ic_repeat_one else R.drawable.ic_repeat)
+        repeat.imageTintList = if (again.isNotEmpty()) on else null
+        repeat.isSelected = again.isNotEmpty()
+        format(p)
+        output(p)
+        val ms = p.lengthMs()
+        seek.shown = ms > 0
+        times.shown = ms > 0
+        if (ms > 0) {
+            seek.max = ms.toInt()
+            length.text = time(ms)
+        }
+    }
+
+    override fun tick() {
+        if (held || !seek.shown) return
+        val ms = a.player.positionMs
+        seek.progress = ms.toInt()
+        at.text = time(ms)
+    }
+
+    /**
+     * "FLAC 44.1 kHz 16-bit", in green for a lossless format; "MP3 320 kb/s 44.1 kHz" for one that isn't, where the
+     * track's description tells its bit rate: a depth there is only what the decoder puts out. Or that the track
+     * loads, or couldn't be played.
+     */
+    private fun format(p: Player) {
+        val f = p.playing
+        format.shown = true
+        when {
+            p.failed -> {
+                format.text = a.getString(R.string.failed)
+                format.setTextColor(a.getColor(R.color.warning))
+            }
+            f != null -> {
+                val lossless = f.codec in LOSSLESS
+                val kbps = if (lossless) 0 else didlKbps(p.meta)
+                format.text = when {
+                    lossless -> a.getString(R.string.format, f.codec, khz(f.rate), f.bits)
+                    kbps > 0 -> a.getString(R.string.format_rated, f.codec, kbps, khz(f.rate))
+                    else -> a.getString(R.string.format_unrated, f.codec, khz(f.rate)) // Its depth is only the decoder's
+                }
+                format.setTextColor(a.getColor(if (lossless) R.color.success else R.color.text2))
+            }
+            p.state == PlayState.LOADING -> {
+                format.text = a.getString(R.string.loading)
+                format.setTextColor(a.getColor(R.color.text2))
+            }
+            else -> format.shown = false
+        }
+    }
+
+    /**
+     * What the output runs at, the direct one named: green at the track's own rate, in the warning colour when
+     * Android's mixer resamples. Then what Android calls where it plays to, in the line's own colour, and in the
+     * warning colour the times it ran out of sound.
+     */
+    private fun output(p: Player) {
+        val f = p.playing
+        val dry = p.underruns
+        output.shown = f != null && (f.outputRate != 0 || dry > 0)
+        if (f == null || !output.shown) return
+        val line = SpannableStringBuilder()
+        if (f.outputRate != 0) {
+            line.append(a.getString(if (f.direct) R.string.direct_at else R.string.output_at, khz(f.outputRate)))
+            val rated = a.getColor(if (f.outputRate == f.rate) R.color.success else R.color.warning) // Green: not resampled
+            line.setSpan(ForegroundColorSpan(rated), 0, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            outputName(a.getSystemService(AudioManager::class.java))?.let { line.append(" · ").append(it) }
+        }
+        if (dry > 0) {
+            val from = line.length
+            if (line.isNotEmpty()) line.append(" · ")
+            line.append(a.resources.getQuantityString(R.plurals.underruns, dry, dry))
+            line.setSpan(ForegroundColorSpan(a.getColor(R.color.warning)), from, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        output.text = line
+    }
+}
+
+/**
+ * The queue: its tracks in their places, the one that plays in green. A tap on a track plays it, with the queue on
+ * from there.
+ */
+class QueuedPage(a: MainActivity) : Page(a, R.layout.page_list, "queue") {
+    private val list: ListView = find(R.id.rows)
+    private var tracks: List<Item> = emptyList()
+    private var version = 0 // The queue's, as the list shows it
+    private var at = 0 // The place of the track that plays; 0 while the queue isn't what plays
+    private var placed = false // The list has been put at the track that plays, once
+    private val rows = Rows(a, { tracks.size }) { i, row ->
+        val item = tracks[i]
+        row.art.shown = true
+        // A library track's cover is its own file's; another track, as one a controller queued, has the note.
+        val id = trackId(item.uri)
+        if (id != null) {
+            a.app.covers.show(row.art, id)
+        } else {
+            row.art.tag = null
+            row.art.setImageResource(R.drawable.cover_none)
+        }
+        row.text(didl(item.meta, "dc:title") ?: item.uri, by(item.meta), "", playing = i + 1 == at)
+    }
+
+    init {
+        head(a.getString(R.string.queue))
+        scrolls(list)
+        list.adapter = rows
+        val p = a.player
+        list.setOnItemClickListener { _, _, i, _ ->
+            p.soon {
+                if (!p.queued) p.set(p.queueUri, "") // Something else was set to play, as a station: the queue again
+                if (p.jump(i + 1)) p.play()
+            }
+        }
+    }
+
+    override fun show() {
+        val p = a.player
+        val v = p.queueVersion
+        val now = if (p.queued) p.track else 0
+        if (v != version || now != at) {
+            if (v != version) tracks = p.queueTracks
+            version = v
+            at = now
+            list.shown = tracks.isNotEmpty()
+            rows.notifyDataSetChanged()
+        }
+        if (!placed && tracks.isNotEmpty()) {
+            placed = true
+            list.setSelection(maxOf(0, at - 2)) // With a track above it, where there is one
+        }
+    }
+}
+
+/**
+ * Settings: the folder the library is read from, the Sonos room, and the app's own. Each choice counts at once.
+ */
+class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings") {
+    private val folder: TextView = find(R.id.folder)
+    private val found: TextView = find(R.id.found)
+    private val rescan: TextView = find(R.id.rescan)
+    private val address: TextView = find(R.id.address)
+    private val room: Choices = find(R.id.room)
+    private val state: TextView = find(R.id.state)
+
+    init {
+        head(a.getString(R.string.settings))
+        scrolls(find(R.id.scroll))
+        find<TextView>(R.id.name).text =
+            Settings.Global.getString(a.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+        find<TextView>(R.id.copyright).text = a.getString(R.string.copyright, BuildConfig.VERSION_NAME)
+        find<View>(R.id.choose).setOnClickListener { a.chooseFolder() }
+        rescan.setOnClickListener { a.app.rescan() }
+        // Off, On: the room is there for controllers, or gone, at once. On may first ask for the local network.
+        room.getChildAt(0).setOnClickListener { if (room.chosen != 0) a.room(false) }
+        room.getChildAt(1).setOnClickListener { if (room.chosen != 1) a.roomOn() }
+        readAhead()
+        resyncDelay()
+        mediaControls()
+        appearance()
+    }
+
+    override fun show() {
+        val chosen = MusicFolder.get(a)
+        folder.text = chosen.name
+        val library = a.app.library?.takeIf { it.folder == chosen }
+        val scanning = a.app.scanning
+        found.shown = library != null || scanning
+        if (scanning) {
+            found.setText(R.string.scanning)
+        } else if (library != null) {
+            val res = a.resources
+            found.text = a.getString(
+                R.string.found,
+                res.getQuantityString(R.plurals.track_count, library.tracks, library.tracks),
+                res.getQuantityString(R.plurals.album_count, library.albums.size, library.albums.size),
+            )
+        }
+        rescan.able(a.app.allowed && !scanning)
+        address.text = a.address() ?: a.getString(R.string.no_network)
+        val on = Room.get(a)
+        val want = if (on) 1 else 0
+        if (room.chosen != want) room.choose(want, slide = room.chosen >= 0) // Also as it comes on behind Android's question
+        val service = a.app.service
+        when {
+            a.refused -> state(R.drawable.ic_warning, R.color.warning, a.getString(R.string.no_local_network))
+            !on || service == null -> state.shown = false
+            service.portTaken -> state(R.drawable.ic_warning, R.color.warning, a.getString(R.string.port_taken, PORT))
+            else -> state(R.drawable.ic_check, R.color.success, a.getString(R.string.ready))
+        }
+    }
+
+    private fun state(icon: Int, color: Int, text: CharSequence) {
+        val c = a.getColor(color)
+        state.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+        state.compoundDrawableTintList = ColorStateList.valueOf(c)
+        state.setTextColor(c)
+        state.text = text
+        state.shown = true
+    }
+
+    /** How much of a track on the network is fetched ahead of what plays: a new choice counts from the next track on. */
+    private fun readAhead() {
+        val row: Choices = find(R.id.read_ahead)
+        for ((i, kb) in ReadAhead.CHOICES.withIndex()) {
+            val v = row.getChildAt(i) as TextView
+            v.text = if (kb < 1024) a.getString(R.string.kb, kb) else a.getString(R.string.mb, kb / 1024)
+            v.setOnClickListener {
+                if (i == row.chosen) return@setOnClickListener
+                ReadAhead.set(a, kb)
+                row.choose(i, slide = true)
+            }
+        }
+        row.choose(ReadAhead.CHOICES.indexOf(ReadAhead.get(a)))
+    }
+
+    /** How much silence the output plays before the sound at each start of its stream (Resync delay): from the next start on. */
+    private fun resyncDelay() {
+        val row: Choices = find(R.id.resync_delay)
+        for ((i, ms) in ResyncDelay.CHOICES.withIndex()) {
+            val v = row.getChildAt(i) as TextView
+            v.text = a.getString(R.string.ms, ms)
+            v.setOnClickListener {
+                if (i == row.chosen) return@setOnClickListener
+                ResyncDelay.set(a, ms)
+                row.choose(i, slide = true)
+            }
+        }
+        row.choose(ResyncDelay.CHOICES.indexOf(ResyncDelay.get(a)))
+    }
+
+    /** Off, On: Android's media controls for what plays, there or gone at once. */
+    private fun mediaControls() {
+        val row: Choices = find(R.id.media_controls)
+        for (i in 0 until row.childCount) row.getChildAt(i).setOnClickListener {
+            if (i == row.chosen) return@setOnClickListener
+            MediaControls.set(a, i == 1)
+            row.choose(i, slide = true)
+            a.app.service?.update()
+        }
+        row.choose(if (MediaControls.get(a)) 1 else 0)
+    }
+
+    /** System, Light, Dark: Android recreates the screen in the new mode, on this page. */
+    private fun appearance() {
+        val row: Choices = find(R.id.appearance)
+        val choices = Array(row.childCount) { row.getChildAt(it) as TextView }
+        row.choose(Appearance.get(a))
+        for ((i, v) in choices.withIndex()) v.setOnClickListener {
+            if (i == row.chosen) return@setOnClickListener
+            // The pill slides first: a new mode has Android rebuild the screen, which would cut the slide short.
+            row.choose(i, slide = true) { Appearance.set(a, i) }
+        }
+        // The labels at one size: the largest, from 14 sp down to 11, at which the longest fits its third of the row.
+        choices[0].addOnLayoutChangeListener { v, l, _, r, _, ol, _, or, _ ->
+            if (r - l == or - ol) return@addOnLayoutChangeListener // Only on a new width.
+            val t = v as TextView
+            val room = t.width - t.paddingLeft - t.paddingRight
+            val paint = Paint(t.paint)
+            var sp = 14f
+            while (sp > 11f) {
+                paint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, a.resources.displayMetrics)
+                if (choices.all { paint.measureText(it.text.toString()) <= room }) break
+                sp -= 0.5f
+            }
+            t.post { for (c in choices) c.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp) } // Not inside the layout pass.
+        }
+    }
+}

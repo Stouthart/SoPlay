@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The library: albums as tiles, artists, songs and genres as a list, by the choice in the page's head, under
+     which they scroll. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <nl.stouthart.soplay.Behind
+        android:id="@+id/behind"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <GridView
+            android:id="@+id/tiles"
+            style="@style/Tiles"
+            android:paddingTop="@dimen/under_library_head" />
+
+        <nl.stouthart.soplay.Capped
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:maxWidth="@dimen/list_wide"
+            android:paddingHorizontal="16dp">
+
+            <ListView
+                android:id="@+id/rows"
+                style="@style/List"
+                android:paddingTop="@dimen/under_library_head" />
+        </nl.stouthart.soplay.Capped>
+
+        <!-- In place of the library while there is none to show: why, and what to do about it. -->
+        <LinearLayout
+            android:id="@+id/empty"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="36dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/empty_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:textColor="@color/text2"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/empty_action"
+                style="@style/Button"
+                android:layout_marginTop="20dp" />
+        </LinearLayout>
+    </nl.stouthart.soplay.Behind>
+
+    <include layout="@layout/header" />
+</FrameLayout>

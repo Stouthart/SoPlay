@@ -1,0 +1,117 @@
+package nl.stouthart.soplay
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import java.io.IOException
+
+class SoapTest {
+    private val avt = "urn:schemas-upnp-org:service:AVTransport:1"
+
+    @Test
+    fun clocks() {
+        assertEquals("0:01:23", clock(83_999))
+        assertEquals("1:15:00", clock(4_500_000))
+        assertEquals(83_000L, millis("0:01:23"))
+        assertEquals(219_000L, millis("3:39"))
+        assertEquals(30_000L, millis("30"))
+        assertNull(millis("1:2:3:4"))
+        assertNull(millis("-30"))
+        assertNull(millis(""))
+    }
+
+    @Test
+    fun addresses() {
+        assertEquals("http://nas:9790/a.flac", streamUrl("http://nas:9790/a.flac"))
+        assertEquals("http://host/live", streamUrl("x-rincon-mp3radio://host/live"))
+        assertEquals("https://host/live", streamUrl("x-rincon-mp3radio://https://host/live"))
+        assertEquals("http://host/live.aac", streamUrl("aac://host/live.aac"))
+        assertNull(streamUrl("x-file-cifs://nas/share/a.flac"))
+        assertNull(streamUrl(""))
+    }
+
+    @Test
+    fun audioRanges() {
+        assertEquals(1000L, streamSize(200, null, 1000, 0))
+        assertEquals(1000L, streamSize(206, "bytes 100-199/1000", 100, 100))
+        assertEquals(-1L, streamSize(206, "bytes 100-199/*", -1, 100))
+        assertThrows(IOException::class.java) { streamSize(200, null, 1000, 100) }
+        assertThrows(IOException::class.java) { streamSize(206, null, 100, 100) }
+        assertThrows(IOException::class.java) { streamSize(206, "bytes 101-200/1000", 100, 100) }
+        assertThrows(IOException::class.java) { streamSize(206, "bytes 100-199/1000", 99, 100) }
+    }
+
+    // Within seconds: without an answer the reader would wait for one for good.
+    @Test(timeout = 5_000)
+    fun aFetchThatThrowsFailsTheTrack() {
+        val source = HttpSource("http://127.0.0.1:65536/track.flac", 512) // A port no network has
+        try {
+            assertEquals(-1L, source.getLength())
+            assertThrows(IOException::class.java) { source.read(ByteArray(16), 0, 16) }
+        } finally {
+            source.close()
+        }
+    }
+
+    @Test
+    fun commands() {
+        val body = "<s:Body><u:SetAVTransportURI xmlns:u=\"$avt\"><InstanceID>0</InstanceID>" +
+            "<CurrentURI>http://nas/a.flac?x=1&amp;y=2</CurrentURI><CurrentURIMetaData/></u:SetAVTransportURI></s:Body>"
+        val call = callOf("POST", "/MediaRenderer/AVTransport/Control", "\"$avt#SetAVTransportURI\"", body)!!
+        assertEquals("AVTransport", call.service)
+        assertEquals("SetAVTransportURI", call.action)
+        assertEquals("http://nas/a.flac?x=1&y=2", call.arg("CurrentURI"))
+        assertEquals("", call.arg("CurrentURIMetaData"))
+        assertNull(call.arg("Target"))
+        assertNull(callOf("GET", "/MediaRenderer/AVTransport/Control", "\"$avt#Play\"", ""))
+        assertNull(callOf("POST", "/MediaRenderer/RenderingControl/Control", "\"$avt#Play\"", "")) // Another service's address
+        assertNull(callOf("POST", "/MediaRenderer/AVTransport/Control", null, ""))
+        assertNull(callOf("POST", "/MediaRenderer/AVTransport/Control", "\"$avt#Pl<ay\"", ""))
+    }
+
+    @Test
+    fun answers() {
+        val call = callOf("POST", "/MediaRenderer/AVTransport/Control", "\"$avt#GetMediaInfo\"", "")!!
+        val ok = envelope(call, Reply.ok("CurrentURI" to "http://nas/a&b.flac", "NextURI" to ""))
+        assert(ok.startsWith("<s:Envelope ")) { ok }
+        assert("><s:Body><u:GetMediaInfoResponse xmlns:u=\"$avt\"><CurrentURI>http://nas/a&amp;b.flac</CurrentURI><NextURI></NextURI></u:" in ok) { ok }
+        assert(ok.endsWith("</s:Body></s:Envelope>")) { ok }
+        val fault = envelope(call, Reply.error(701))
+        assert("><s:Body><s:Fault>" in fault && "<errorCode>701</errorCode>" in fault && fault.endsWith("</s:Body></s:Envelope>")) { fault }
+    }
+
+    @Test
+    fun escapes() {
+        assertEquals("a<b>&\"'", unescape("a&lt;b&gt;&amp;&quot;&apos;"))
+        assertEquals("id=\"7\" it's é", unescape("id=&#34;7&#34; it&#39;s &#xE9;"))
+        assertEquals("&amp;", unescape("&amp;amp;")) // Once: what was escaped twice stays escaped once
+        assertEquals("AT&T; &unknown; &#zz; & alone", unescape("AT&T; &unknown; &#zz; & alone"))
+        assertEquals("R&D & Rock & Roll", unescape("R&D &amp; Rock &amp; Roll"))
+        assertEquals("x&#34;", escape(unescape("x&amp;#34;")).replace("&amp;", "&"))
+    }
+
+    @Test
+    fun descriptions() {
+        val meta = "<DIDL-Lite><item><dc:title>Rock &amp; Roll</dc:title><dc:creator></dc:creator></item></DIDL-Lite>"
+        assertEquals("Rock & Roll", didl(meta, "dc:title"))
+        assertNull(didl(meta, "dc:creator"))
+        assertNull(didl("", "dc:title"))
+        assertEquals("FLAC", codecName("audio/flac"))
+        assertEquals("MP3", codecName("audio/mpeg"))
+    }
+
+    @Test
+    fun descriptionsWithAttributes() {
+        val meta = "<DIDL-Lite><item><upnp:albumArtURIExtra>not the cover</upnp:albumArtURIExtra>" +
+            "<dc:title xml:lang='en'>Rock &amp; Roll</dc:title>" +
+            "<upnp:albumArtURI dlna:profileID=\"JPEG_TN\" note=\"a > b\">" +
+            "http://nas/cover.jpg?x=1&amp;y=2</upnp:albumArtURI></item></DIDL-Lite>"
+        assertEquals("Rock & Roll", didl(meta, "dc:title"))
+        assertEquals("http://nas/cover.jpg?x=1&y=2", didl(meta, "upnp:albumArtURI"))
+        assertEquals("&amp;", didl("<dc:title xml:lang='en'>&amp;amp;</dc:title>", "dc:title"))
+        assertNull(didl("<upnp:albumArtURI dlna:profileID='JPEG_TN'/>", "upnp:albumArtURI"))
+        assertNull(didl("<dc:title xml:lang='en'> </dc:title>", "dc:title"))
+        assertEquals("Title", didl("<dc:title note='${"x".repeat(64 * 1024)}'>Title</dc:title>", "dc:title"))
+    }
+}

@@ -1,0 +1,1732 @@
+package nl.stouthart.soplay
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.MediaCodec
+import android.media.MediaFormat
+import android.media.MediaParser
+import android.net.Uri
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+const val TAG = "SoPlay"
+
+private const val KEPT_FILE = "queue" // In the app's own files: what was set to play, and the queue (Player.write)
+private const val KEPT_FORMAT = 2 // That file: this number first, so another make of it is told apart; 1 had no place in a track
+private const val SKIP_BEFORE_SEEK_BLOCKS = 40
+private const val SKIP_BEFORE_SEEK_MS = 400.0 // The first of a track read and dropped before it is sought to a kept place
+private const val RESUME_MIN_MS = 3000L // A place nearer the start than this isn't kept: the track starts over
+private const val KEEP_AFTER_MS = 1000L // A change is written this long after it, with those that came meanwhile
+private const val PLACE_FILE = "place" // Beside the queue's file: where in the track it is, alone (Queue.keepPlace)
+private const val PLACE_EVERY_MS = 5000L // That is written this often while a track plays: the most a sudden end loses
+
+/**
+ * What plays: the source's format, the rate the output behind it runs at (0: unknown), and whether that is the
+ * direct output.
+ */
+class Playing(val codec: String, val rate: Int, val bits: Int, val channels: Int, val outputRate: Int, val direct: Boolean)
+
+/** Part of the queue as DIDL-Lite, how many tracks that is, the queue's size, and its version. */
+class QueuePage(val didl: String, val returned: Int, val total: Int, val version: Int)
+
+enum class PlayState(val upnp: String) {
+    STOPPED("STOPPED"),
+    LOADING("TRANSITIONING"),
+    PLAYING("PLAYING"),
+    PAUSED("PAUSED_PLAYBACK"),
+}
+
+/** Sonos's name for shuffle and repeat ("", "all" or "one") together. */
+fun playMode(shuffle: Boolean, repeat: String) = when {
+    shuffle && repeat == "all" -> "SHUFFLE"
+    shuffle && repeat == "one" -> "SHUFFLE_REPEAT_ONE"
+    shuffle -> "SHUFFLE_NOREPEAT"
+    repeat == "all" -> "REPEAT_ALL"
+    repeat == "one" -> "REPEAT_ONE"
+    else -> "NORMAL"
+}
+
+/**
+ * Plays what the screen or a controller set: one address, as a station's, or the queue ([queueUri]), whose tracks
+ * follow each other by themselves. A track is a file of this device's library, read where it is, or one on the
+ * network, fetched here; either is cut into samples by Android's parser, which leaves them as they are in
+ * the file; Android's decoders turn them into sound, and that goes to the output unchanged, at the track's rate and
+ * in its depth: 16-bit as it is, deeper as packed 24-bit.
+ */
+class Player(private val context: Context, id: String, private val tell: () -> Unit) {
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val lock = Any()
+    private var worker: Worker? = null
+    private val queue = Queue() // Under lock
+
+    // The commands that change what plays run one at a time, in the order they came. A controller's, a headset's key
+    // and the screen's button each come on a thread of their own, and most are two steps, a stop and a start, which
+    // must not mix with another command's. What only asks, as for the position, doesn't wait for a turn.
+    @Volatile
+    private var turnThread: Thread? = null
+    private val turns = Executors.newSingleThreadExecutor { work -> Thread(work, "turn").also { turnThread = it } }
+
+    // Shut down: a command that still gets a turn, as one that came in beside the last stop, changes nothing.
+    @Volatile
+    private var down = false
+
+    /**
+     * [what] in its turn, and what it made; [otherwise] once the player is shut down. Inside a turn, at once: so a
+     * command of several steps, as one that reads where the queue is and then adds to it, takes one turn for all.
+     */
+    fun <T> inTurn(otherwise: T, what: () -> T): T {
+        if (Thread.currentThread() === turnThread) return what()
+        return try {
+            turns.submit(Callable { if (down) otherwise else what() }).get()
+        } catch (e: RejectedExecutionException) {
+            otherwise
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    /** [what] in its turn, without waiting for it: for the screen's thread, which may not wait. */
+    fun soon(what: () -> Unit) {
+        try {
+            turns.execute {
+                try {
+                    if (!down) what()
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "command", e)
+                }
+            }
+        } catch (e: RejectedExecutionException) { // Shut down: nothing more to do.
+        }
+    }
+
+    /** Queues a pause when Android warns it may reroute sound to the speaker. */
+    fun outputGoing() = soon { pauseNow() }
+
+    /** Ends what plays and takes no more commands. It doesn't wait: the output is let go of behind the caller. */
+    fun shutDown() {
+        down = true // Before the last stop goes in: whatever gets a turn behind it finds this, and starts nothing
+        // What changed in the last moment is written here, before this returns, and nothing after it (keep): a room
+        // turned on again right away reads a file that is whole and that this player no longer touches. Nothing to
+        // write, as most times, costs nothing.
+        keeper.shutdownNow()
+        covers.shutdownNow()
+        unkept.set(true) // The place in the track as the room goes off is a change too
+        write()
+        try {
+            turns.execute {
+                try {
+                    stopNow()
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "stop", e)
+                }
+            }
+        } catch (e: RejectedExecutionException) { // Shut down before.
+        }
+        turns.shutdown()
+    }
+
+    // What is set to play and the queue are kept in a file of the app's own, so they are there again when the room is
+    // turned on, as a speaker has its queue after a power cut: the tracks, the place of the one that played, shuffle
+    // and repeat, and where in that track it was, as it stood at a pause or as the room went off. Where Android's backup doesn't look: the addresses are the home's
+    // own, some of them signed. Written a moment after a change of any of those (keep), off the threads that play and
+    // answer, so a queue that fills in many steps is written once; and what is left as the room goes off (shutDown).
+    //
+    // The place in the track has a small file of its own too, written with the queue's and every few seconds while a
+    // track plays: the app can end without a word, as when it is installed anew or the device restarts, and the next
+    // Play then starts where the music was, not where the track began. The queue's file is too large to write so often.
+    private val kept = File(context.noBackupFilesDir, KEPT_FILE)
+    private val placed = File(context.noBackupFilesDir, PLACE_FILE)
+    private val keeper = Executors.newSingleThreadScheduledExecutor { work -> Thread(work, "keep") }
+    private val unkept = AtomicBoolean() // A change waits to be written
+
+    // Where in the track it was, from the file, for the first Play after a Turn on: the track's address and the time in
+    // it. Empty: none, the track starts at its beginning. Under lock; taken by that Play, or dropped by a Stop, a jump
+    // or another thing to play (halt).
+    private var restUri = ""
+    private var restMs = 0L
+
+    private fun changed() = tell()
+
+    /** What is set to play, or the queue, changed: written a moment from now, with what changes meanwhile. */
+    private fun keep() {
+        if (unkept.getAndSet(true)) return
+        try {
+            // Not once the room goes off: shutDown's own write is the last, also for a write that had just begun
+            // its turn here and would find a change that came after it.
+            keeper.schedule({ synchronized(kept) { if (!down) write() } }, KEEP_AFTER_MS, TimeUnit.MILLISECONDS)
+        } catch (e: RejectedExecutionException) { // Shut down: as the room goes off, a change isn't kept.
+        }
+    }
+
+    private fun write() {
+        synchronized(kept) { // One at a time: the keeper's and shutDown's
+            if (!unkept.getAndSet(false)) return
+            val bytes = ByteArrayOutputStream()
+            val where = synchronized(lock) {
+                val out = DataOutputStream(bytes) // Into memory: nothing to close, nothing that can fail
+                out.writeInt(KEPT_FORMAT)
+                Queue.put(out, transport)
+                Queue.put(out, transportMeta)
+                queue.save(out)
+                place().also { (at, ms) ->
+                    Queue.put(out, at)
+                    out.writeLong(ms)
+                }
+            }
+            try {
+                val fresh = File(kept.path + ".new") // Whole before it takes the name
+                fresh.writeBytes(bytes.toByteArray())
+                if (!fresh.renameTo(kept)) throw IOException("rename")
+            } catch (e: IOException) {
+                Log.w(TAG, "queue not kept", e)
+            }
+            keepPlace(where)
+        }
+    }
+
+    /** Writes [where] in the track it is to the place's own file, which is the one read at the start. Under kept. */
+    private fun keepPlace(where: Pair<String, Long>) {
+        try {
+            Queue.keepPlace(placed, where.first, where.second)
+        } catch (e: IOException) {
+            Log.w(TAG, "place not kept", e)
+        }
+    }
+
+    /** While a track plays: where it is, written every few seconds, for a start after an end without a word. */
+    private fun keepPlaying() {
+        try {
+            if (state != PlayState.PLAYING) return
+            synchronized(kept) { if (!down) keepPlace(synchronized(lock) { place() }) }
+        } catch (e: RuntimeException) { // The next one still runs
+            Log.w(TAG, "place", e)
+        }
+    }
+
+    /**
+     * Where in a track it is, to be kept: the track's address and the time in it. While a track plays or is paused,
+     * where it is now; with nothing playing, what the file said at the start, if no Play has taken it yet. Under lock.
+     */
+    private fun place(): Pair<String, Long> {
+        val w = worker ?: return restUri to restMs
+        return uri to w.positionMs()
+    }
+
+    /** What was kept, at the start; nothing where there is no file, or one that isn't what write wrote. */
+    private fun restore() {
+        try {
+            DataInputStream(kept.inputStream().buffered()).use { src ->
+                val format = src.readInt()
+                if (format != 1 && format != KEPT_FORMAT) Queue.bad()
+                val uri = Queue.text(src)
+                val meta = Queue.text(src)
+                synchronized(lock) {
+                    queue.load(src)
+                    transport = uri
+                    transportMeta = meta
+                    sync()
+                }
+                if (format == KEPT_FORMAT) {
+                    // The place's own file is the later one, where there is one: it is written with this one and
+                    // while a track plays.
+                    val (at, ms) = try {
+                        Queue.keptPlace(placed)
+                    } catch (e: IOException) {
+                        Queue.text(src) to src.readLong()
+                    }
+                    synchronized(lock) {
+                        // Only for the track that is still the one it was kept for.
+                        if (at.isNotEmpty() && at == this.uri && ms >= RESUME_MIN_MS) {
+                            restUri = at
+                            restMs = ms
+                            Log.w(TAG, "kept place: $ms ms in track $track")
+                        }
+                    }
+                }
+            }
+        } catch (e: FileNotFoundException) { // The first start, or nothing was ever queued.
+        } catch (e: IOException) {
+            Log.w(TAG, "queue not read", e)
+        }
+    }
+
+    /** The address a controller sets to play the queue, as a Sonos speaker's own. */
+    val queueUri = "x-rincon-queue:$id#0"
+
+    /** What was set to play: "", [queueUri], or an address, with its description (DIDL-Lite) kept to hand back. */
+    @Volatile
+    var transport = ""
+        private set
+
+    @Volatile
+    var transportMeta = ""
+        private set
+
+    /** The track that plays or would: the queue's current one, or the address itself. Its place; 0 for none. */
+    @Volatile
+    var uri = ""
+        private set
+
+    @Volatile
+    var meta = ""
+        private set
+
+    @Volatile
+    var track = 0
+        private set
+
+    @Volatile
+    var tracks = 0
+        private set
+
+    @Volatile
+    var state = PlayState.STOPPED
+        private set
+
+    @Volatile
+    var playing: Playing? = null
+        private set
+
+    @Volatile
+    var durationMs = 0L
+        private set
+
+    /**
+     * The track's cover, small: a library file's own, as Android has it, or what a track's description
+     * (upnp:albumArtURI) points to, fetched by the app as the track is. Null while it comes, and where the track has
+     * none. [artUrl] is the address it is for; under lock.
+     */
+    @Volatile
+    var art: Bitmap? = null
+        private set
+
+    /** The cover small, for the notification: a picture of 128 pixels where the media controls get the whole one. */
+    @Volatile
+    var artSmall: Bitmap? = null
+        private set
+    private var artUrl: String? = null
+    private val covers = ThreadPoolExecutor(
+        1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
+        // In the background: the picture's work doesn't compete with the track that starts beside it.
+        { work -> Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); work.run() }, "cover").apply { isDaemon = true } },
+    )
+
+    /** The times the output ran out of what it was handed, in the track that plays: from its first sample. */
+    @Volatile
+    var underruns = 0
+        private set
+
+    /** The last track couldn't be played. */
+    @Volatile
+    var failed = false
+        private set
+
+    val queued get() = transport == queueUri
+
+    /** Where the track is; stopped, where the next Play starts it, when a place is kept for it. */
+    val positionMs get() = synchronized(lock) { worker?.positionMs() ?: if (restUri == uri) restMs else 0L }
+
+    // Another app that starts playing, or a call: pause, and stay paused.
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build(),
+        )
+        .setOnAudioFocusChangeListener { if (it < 0) soon { pauseNow() } } // On the screen's thread: not to wait there
+        .build()
+
+    /** The track fields, from the queue or the address; under lock. */
+    private fun sync() {
+        if (queued) {
+            val c = queue.current
+            uri = c?.uri.orEmpty()
+            meta = c?.meta.orEmpty()
+            track = queue.index
+            tracks = queue.size
+        } else {
+            uri = transport
+            meta = transportMeta
+            track = if (transport.isEmpty()) 0 else 1
+            tracks = track
+        }
+        fetchCover()
+    }
+
+    /** The cover of the track [meta] describes, when it is another than the one held: fetched on a thread of its own. */
+    private fun fetchCover() {
+        val own = localTrack(uri)
+        val url = if (own) uri else didl(meta, "upnp:albumArtURI")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        if (url == artUrl) return
+        artUrl = url
+        art = null
+        artSmall = null
+        covers.queue.clear() // Only the current request may wait behind the one already running.
+        if (url == null || down) return
+        try {
+            covers.execute {
+                if (synchronized(lock) { down || artUrl != url }) return@execute
+                val picture = if (own) localCover(context, url, COVER_SIDE) else cover(url)
+                val small = picture?.let(::thumbnail)
+                val current = synchronized(lock) { (!down && artUrl == url).also { if (it) { art = picture; artSmall = small } } }
+                if (current && picture != null) changed()
+            }
+        } catch (e: RejectedExecutionException) { // Shut down: no cover.
+        }
+    }
+
+    fun set(uri: String, meta: String) = inTurn(Unit) { setNow(uri, meta) }
+
+    private fun setNow(uri: String, meta: String) {
+        halt()
+        synchronized(lock) {
+            transport = uri
+            transportMeta = meta
+            sync()
+        }
+        failed = false
+        keep()
+        changed()
+    }
+
+    /** False when there is nothing to play or Android refuses audio focus. */
+    fun play(): Boolean = inTurn(false) { playNow() }
+
+    private fun playNow(): Boolean {
+        val started = synchronized(lock) {
+            val w = worker
+            val url = if (w == null) playable(uri) ?: return false else null
+            if ((w == null || w.paused) && audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                Log.w(TAG, "audio focus not granted")
+                failed = true
+                return@synchronized false
+            }
+            failed = false
+            if (w != null) {
+                w.resume()
+            } else {
+                state = PlayState.LOADING
+                val at = if (restUri == uri) restMs else 0L // Where the track was when the room went off, once
+                restUri = ""
+                restMs = 0
+                worker = Worker(checkNotNull(url), at).also { it.start() }
+            }
+            true
+        }
+        changed()
+        return started
+    }
+
+    fun pause() = inTurn(Unit) { pauseNow() }
+
+    private fun pauseNow() {
+        synchronized(lock) { worker?.pause() }
+        keep() // Where it paused
+        changed()
+    }
+
+    /** Reads again what the output runs at, for the screen as it comes to the front; a resume does so itself. */
+    fun reread() {
+        if (synchronized(lock) { worker?.reread() } == true) changed()
+    }
+
+    fun stop() = inTurn(Unit) { stopNow() }
+
+    private fun stopNow() {
+        halt()
+        keep() // A stopped track starts over
+        changed()
+    }
+
+    /** Ends what plays, and waits until its output is let go. */
+    private fun halt() {
+        val w = synchronized(lock) {
+            restUri = "" // What plays next isn't where the kept place was
+            restMs = 0
+            worker.also { worker = null }
+        }
+        w?.quit()
+        audio.abandonAudioFocusRequest(focus)
+        state = PlayState.STOPPED
+        playing = null
+        durationMs = 0
+        underruns = 0
+    }
+
+    /**
+     * Lets go of the output and keeps the place: the next Play starts the track from where it was. For a player left
+     * paused that nobody is looking at; it doesn't wait.
+     */
+    fun rest() = soon {
+        if (state != PlayState.PAUSED) return@soon // A Play came before this turn: nothing rests
+        val (at, ms) = synchronized(lock) { place() }
+        halt()
+        synchronized(lock) {
+            if (at == uri && ms >= RESUME_MIN_MS) {
+                restUri = at
+                restMs = ms
+            }
+        }
+        keep()
+        changed()
+    }
+
+    /**
+     * The screen's own: [tracks] in place of the queue, and the one at [place] played. Nothing plays where they are
+     * more than the queue takes. It doesn't wait: the tracks' descriptions are made in its turn too, not on the
+     * screen's thread, which a long list of songs would hold up.
+     */
+    fun playList(tracks: List<Track>, place: Int) = soon {
+        val items = tracks.map { it.item() }
+        halt()
+        val fits = synchronized(lock) {
+            queue.clear()
+            (queue.add(items, 0) != 0).also {
+                transport = queueUri
+                transportMeta = ""
+                queue.jump(place)
+                sync()
+            }
+        }
+        failed = false
+        keep()
+        if (fits) playNow() else changed()
+    }
+
+    /** False when nothing is loaded and there is nothing a Play would start. */
+    fun seek(ms: Long): Boolean = inTurn(false) { seekNow(ms) }
+
+    private fun seekNow(ms: Long): Boolean {
+        synchronized(lock) {
+            worker?.let { return it.seek(ms) }
+            if (playable(uri) == null) return false
+            restUri = uri // Stopped: the place the next Play starts from, kept as one over a Turn off is
+            restMs = ms
+        }
+        keep()
+        changed()
+        return true
+    }
+
+    /**
+     * To another track of the queue: place [place], or with [by] the next (1) or the one before (-1) in play
+     * order. It plays at once when a track was playing. False when the queue isn't what plays or has no such track.
+     */
+    fun jump(place: Int, by: Int = 0): Boolean = inTurn(false) { jumpNow(place, by) }
+
+    private fun jumpNow(place: Int, by: Int): Boolean {
+        val active = synchronized(lock) {
+            if (!queued || (if (by == 0) place !in 1..queue.size else queue.step(by) == 0)) return false
+            worker != null && state != PlayState.PAUSED
+        }
+        halt() // First: a track that ends meanwhile would move the queue on
+        synchronized(lock) {
+            if (by == 0) queue.jump(place) else queue.move(by)
+            sync()
+        }
+        keep()
+        if (active) playNow() else changed()
+        return true
+    }
+
+    /** Whether the queue has a track [by] steps on from the one that plays. */
+    fun has(by: Int) = synchronized(lock) { queued && queue.step(by) != 0 }
+
+    /** Adds to the queue at place [at] (0: its end); the place the first one took, 0 for more than the queue takes. */
+    fun add(items: List<Item>, at: Int): Int = inTurn(0) {
+        synchronized(lock) { queue.add(items, at).also { sync() } }.also {
+            keep()
+            changed()
+        }
+    }
+
+    /** False for a place the queue hasn't got. The track that plays stops when it is the one removed. */
+    fun remove(place: Int): Boolean = inTurn(false) { removeNow(place) }
+
+    private fun removeNow(place: Int): Boolean {
+        val playing = synchronized(lock) { queued && place == queue.index && worker != null }
+        if (playing) halt()
+        return synchronized(lock) { queue.remove(place).also { sync() } }.also {
+            keep()
+            changed()
+        }
+    }
+
+    fun clear() = inTurn(Unit) { clearNow() }
+
+    private fun clearNow() {
+        if (queued) halt()
+        synchronized(lock) {
+            queue.clear()
+            sync()
+        }
+        keep()
+        changed()
+    }
+
+    val queueSize get() = synchronized(lock) { queue.size }
+
+    /** The queue's tracks in their places, as they are now, and its version: for the screen's list of them. */
+    val queueTracks get() = synchronized(lock) { queue.all() }
+    val queueVersion get() = synchronized(lock) { queue.version }
+
+    /** Shuffle, and repeat ("", "all" or "one"), as the screen's buttons show them. */
+    val shuffle get() = synchronized(lock) { queue.shuffle }
+    val repeat get() = synchronized(lock) { queue.repeat }
+
+    /** A page of the queue: places [from]+1 on, [count] of them (all for 0). */
+    fun page(from: Int, count: Int): QueuePage = synchronized(lock) {
+        val (text, n) = queue.page(from, count)
+        QueuePage(text, n, queue.size, queue.version)
+    }
+
+    /** Sonos's names for shuffle and repeat together. */
+    var mode: String
+        get() = synchronized(lock) { playMode(queue.shuffle, queue.repeat) }
+        set(m) = inTurn(Unit) {
+            synchronized(lock) {
+                queue.shuffle = m.startsWith("SHUFFLE")
+                queue.repeat = when (m) {
+                    "REPEAT_ALL", "SHUFFLE" -> "all"
+                    "REPEAT_ONE", "SHUFFLE_REPEAT_ONE" -> "one"
+                    else -> ""
+                }
+            }
+            keep()
+            changed()
+        }
+
+    /** A track has played to its end: the address of the one that follows in the queue, or null when none does. */
+    private fun following(from: Worker): String? {
+        val url = synchronized(lock) {
+            if (!queued || worker !== from) return null
+            keep() // The place moves: on, or back to the first track
+            if (!queue.advance()) return null // Back at its first track; shown once the last one has played out
+            from.betweenTracks()
+            sync()
+            underruns = 0 // The next track starts with none, also while it loads
+            playable(uri)
+        }
+        changed()
+        return url
+    }
+
+    init {
+        restore() // Last: every field above has its start by now
+        keeper.scheduleWithFixedDelay(::keepPlaying, PLACE_EVERY_MS, PLACE_EVERY_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private inner class Worker(private var url: String, @Volatile private var startAt: Long = 0) : Thread("player") {
+        @Volatile
+        private var quit = false
+
+        @Volatile
+        var paused = false
+            private set
+
+        @Volatile
+        private var seekTo = -1L
+
+        @Volatile
+        private var seekable = false // The track can be sought in: a resume can then start from where it was heard
+
+        // The output and the clock, changed and read under gate: pause, resume and the position come from elsewhere.
+        private val gate = Object()
+        private var seeking = false // A seek taken from seekTo is still being handled; under gate
+        private var ending = false // The parser has finished; no seek may carry over into the next track.
+        private var pendingPositionMs = startAt // Kept until the requested position has playable samples.
+        private var out: Output? = null
+        private var outRate = 0
+        private var outBits = 0
+        private var outChannels = 0
+        private var baseMs = 0L // Where in the track the output last started from
+        private var writtenBytes = 0L
+        private val writtenMs: Long
+            get() = if (outRate == 0) 0 else writtenBytes * 1000 / (outRate.toLong() * outChannels * (outBits / 8))
+        private var ranMs = 0L // Played since, up to the last pause
+        private var since = 0L // The uptime playing resumed at; 0 while it doesn't
+        private var lagMs = 0L // What the output still held of the track before, when this one followed without a gap
+        private var latencyMs = 0L // From a sample handed over to the same sample heard
+        @Volatile
+        private var startMs = 0L // The time of the track's first sample here: 0, or where a seek landed
+        private var underBase = 0 // What the output's count stood at when this track's first samples came
+        private var between = false // The track before has ended; this one's first samples aren't here yet
+
+        /** What is heard of what was sent, in ms; under gate. Never ahead of it: the clock runs on in a stall. */
+        private fun played(): Long {
+            val ran = ranMs + if (since == 0L) 0 else SystemClock.elapsedRealtime() - since
+            return (ran - lagMs - latencyMs).coerceIn(0, writtenMs)
+        }
+
+        fun positionMs() = synchronized(gate) {
+            when {
+                pendingPositionMs >= 0 -> pendingPositionMs
+                between -> 0
+                else -> (baseMs + played()).coerceAtLeast(startMs.coerceAtLeast(0))
+            }
+        }
+
+        /** Called while the queue moves under Player.lock, so the new track never inherits the old one's time. */
+        fun betweenTracks() = synchronized(gate) {
+            between = true
+            ending = false
+            startAt = 0
+            startSought = false
+            pendingPositionMs = -1
+        }
+
+        fun pause() {
+            synchronized(gate) {
+                if (paused || quit) return
+                paused = true
+                halt()
+                this@Player.state = PlayState.PAUSED
+            }
+        }
+
+        fun resume() {
+            synchronized(gate) {
+                if (!paused || quit) return
+                paused = false
+                if (out != null && seekable && source?.canSeek == true && !between) {
+                    // The output still holds what was written before the pause, which would play before any silence:
+                    // it is dropped, and the track is read again from where it was heard, as for a seek. The sound
+                    // starts, behind its silence, with the first sample of that (see sample).
+                    if (seekTo < 0 && !seeking) seek(positionMs()) // A controller's pending or in-flight seek wins.
+                    this@Player.state = PlayState.PLAYING
+                    gate.notifyAll()
+                    return
+                }
+                out?.let {
+                    it.start()
+                    since = SystemClock.elapsedRealtime()
+                    this@Player.state = PlayState.PLAYING
+                    reread()
+                } ?: run { this@Player.state = PlayState.LOADING }
+                gate.notifyAll()
+            }
+        }
+
+        /**
+         * Reads again what the output runs at: it may have changed since the track began, as with the headphones'
+         * codec set to another rate. True when it has.
+         */
+        fun reread(): Boolean {
+            synchronized(gate) {
+                val o = out ?: return false
+                val p = playing ?: return false
+                val rate = o.outputRate
+                val direct = o.direct
+                if (rate == p.outputRate && direct == p.direct) return false
+                playing = Playing(p.codec, p.rate, p.bits, p.channels, rate, direct)
+                return true
+            }
+        }
+
+        fun seek(ms: Long): Boolean {
+            synchronized(gate) {
+                if (quit || ending) {
+                    Log.w(TAG, "seek on a stopped track")
+                    return false
+                }
+                startAt = 0
+                startSought = false
+                pendingPositionMs = ms
+                seekTo = ms
+                gate.notifyAll()
+                return true
+            }
+        }
+
+        /** Ends the thread and waits for it to let go of the output: the next track may need the same one. */
+        fun quit() {
+            synchronized(gate) {
+                quit = true
+                halt()
+                gate.notifyAll()
+            }
+            source?.close() // A read that waits for the network ends at once
+            if (currentThread() !== this) join(3000)
+        }
+
+        private fun halt() {
+            out?.pause()
+            if (since != 0L) ranMs += SystemClock.elapsedRealtime() - since
+            since = 0
+        }
+
+        // The reading half, all on this thread and anew for each track: the file's bytes, the samples the parser cuts
+        // them into, the decoder.
+        @Volatile
+        private var source: Source? = null
+        private var parser: MediaParser? = null
+        private var map: MediaParser.SeekMap? = null
+        private var track = -1
+        private var codec: MediaCodec? = null
+        private var trackFormat: MediaFormat? = null // What the decoder was configured with, to make it anew
+        private var mime = ""
+        private var rate = 0
+        private var channels = 0
+        private var encoding = AudioFormat.ENCODING_PCM_16BIT // Of the samples that go to the output's side
+        private var sourceBits = 16
+        private var rebase = true // The next sample's time is where the output starts from: at first, after a seek
+        private var restart = false // A seek halted the output: start it when the first playable samples are ready
+        private var skipToUs = -1L // After a seek: sound before this time in the track is dropped; -1 for none
+        // An MP3's samples after a seek come with the times of where the parser was reading before it, not of the place
+        // sought to: Android's parser keeps counting on (its MP3 reader takes the time from a place in the file that
+        // the parser doesn't move at a seek). The first sample after a seek is at the place sought to, so its time is
+        // that place's (landUs), and the samples after it are off by as much (shiftUs). Other kinds of file carry
+        // their own times.
+        private var landUs = -1L // After a seek: the time of the place sought to, until the first sample from there
+        private var shiftUs = 0L // Added to an MP3's sample times since the last seek
+        private var skippedMs = 0.0 // How much of the track's first has been dropped for the place a Turn on kept
+        private var skippedBlocks = 0 // And in how many pieces
+        @Volatile
+        private var startSought = false // The track was sought to that place and no sound has come of it yet
+        private var again = false // The place couldn't be reached: the track plays again from its beginning
+        private var first = true // Nothing of this track has gone to the output yet
+        private var held = ByteArray(1 shl 16) // Sample bytes the parser has handed over, up to the sample's end
+        private var heldSize = 0
+        private var direct = ByteBuffer.allocateDirect(1 shl 16).order(ByteOrder.nativeOrder())
+        private var packed = ByteBuffer.allocateDirect(1 shl 16)
+        private val info = MediaCodec.BufferInfo()
+
+        private val consumer = object : MediaParser.OutputConsumer {
+            override fun onSeekMapFound(m: MediaParser.SeekMap) {
+                map = m
+                seekable = m.isSeekable
+                durationMs = m.durationMicros.coerceAtLeast(0) / 1000
+            }
+
+            override fun onTrackCountFound(n: Int) = Unit
+
+            override fun onTrackDataFound(i: Int, data: MediaParser.TrackData) {
+                val f = data.mediaFormat
+                if (track < 0 && f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    track = i
+                    begin(f)
+                }
+            }
+
+            override fun onSampleDataFound(i: Int, input: MediaParser.InputReader) {
+                var left = input.length.toInt()
+                if (i == track && heldSize + left > held.size) held = held.copyOf(maxOf(held.size * 2, heldSize + left))
+                while (left > 0) {
+                    // Another track's bytes are read too, over what is free: the parser wants them taken.
+                    val at = if (i == track) heldSize else 0
+                    val n = input.read(held, at, if (i == track) left else minOf(left, held.size))
+                    if (n < 0) break
+                    if (i == track) heldSize += n
+                    left -= n
+                }
+            }
+
+            override fun onSampleCompleted(i: Int, timeUs: Long, flags: Int, size: Int, offset: Int, c: MediaCodec.CryptoInfo?) {
+                if (i != track) return
+                val from = heldSize - offset - size
+                if (landUs >= 0) {
+                    if (parser?.parserName == MediaParser.PARSER_NAME_MP3) shiftUs = landUs - timeUs
+                    landUs = -1
+                }
+                if (from >= 0 && !quit && seekTo < 0) sample(from, size, timeUs + shiftUs)
+                System.arraycopy(held, heldSize - offset, held, 0, offset) // What follows belongs to the next sample
+                heldSize = offset
+            }
+        }
+
+        override fun run() {
+            try {
+                while (!quit) {
+                    if (!one()) break // Stopped, not ended
+                    if (again) { // The track again, from its beginning
+                        again = false
+                        continue
+                    }
+                    url = following(this) ?: break
+                }
+                if (!quit) drain()
+            } catch (e: Exception) {
+                if (!quit) {
+                    Log.w(TAG, "playing", e) // The reason as it is: it may name the server, which is what tells why
+                    synchronized(lock) { if (worker === this) failed = true }
+                }
+            } finally {
+                release()
+                shut()
+                // The end of what there was to play, or a failure: nothing replaced this thread, so the player is
+                // stopped.
+                val stopped = synchronized(lock) {
+                    if (worker !== this) return@synchronized false
+                    synchronized(gate) {
+                        if (failed && pendingPositionMs >= RESUME_MIN_MS) {
+                            restUri = uri
+                            restMs = pendingPositionMs
+                        }
+                    }
+                    worker = null
+                    sync() // The queue's end has put it back at its first track
+                    audio.abandonAudioFocusRequest(focus)
+                    this@Player.state = PlayState.STOPPED
+                    playing = null
+                    durationMs = 0
+                    underruns = 0 // Of the track that played, not of what comes
+                    true
+                }
+                if (stopped) changed()
+            }
+        }
+
+        /** Plays the track at [url] up to its end (true), or until the thread is told to quit (false). */
+        private fun one(): Boolean {
+            release()
+            // A library file where it is; one on the network with the read-ahead as set now: a new choice counts from
+            // this track on.
+            val s = if (localTrack(url)) FileSource(context, url) else HttpSource(url, ReadAhead.get(context) * 1024)
+            source = s
+            if (quit) return false
+            val p = MediaParser.create(consumer)
+            parser = p
+            map = null
+            seekable = false
+            track = -1
+            mime = ""
+            sourceBits = 16
+            encoding = AudioFormat.ENCODING_PCM_16BIT
+            heldSize = 0
+            rebase = true
+            restart = false
+            skipToUs = -1
+            landUs = -1
+            shiftUs = 0
+            skippedMs = 0.0
+            skippedBlocks = 0
+            startSought = false
+            trackFormat = null
+            first = true
+            durationMs = 0
+            // A file without an index of its own is still sought in, by its bit rate.
+            p.setParameter(MediaParser.PARAMETER_MP3_ENABLE_CBR_SEEKING, true)
+            p.setParameter(MediaParser.PARAMETER_ADTS_ENABLE_CBR_SEEKING, true)
+            while (!quit) {
+                val m = map
+                val to = synchronized(gate) {
+                    if (m == null) -1L else seekTo.also {
+                        seekTo = -1
+                        seeking = it >= 0 && m.isSeekable
+                        if (it >= 0 && !m.isSeekable) {
+                            pendingPositionMs = -1
+                            Log.w(TAG, "track cannot be sought in")
+                        }
+                    }
+                }
+                if (to >= 0 && m != null && m.isSeekable) {
+                    // A file's own index has a place every so many seconds, and the reader starts at the one before the
+                    // time asked for: what is decoded from there up to that time is dropped, not played.
+                    val point = m.getSeekPoints(to * 1000).first
+                    s.seekToPosition(point.position)
+                    p.seek(point)
+                    resetDecoder()
+                    heldSize = 0
+                    rebase = true
+                    restart = true
+                    skipToUs = to * 1000
+                    landUs = point.timeMicros
+                    synchronized(gate) {
+                        halt()
+                        out?.flush()
+                        baseMs = to
+                        writtenBytes = 0
+                        ranMs = 0
+                        lagMs = 0
+                        seeking = false
+                    }
+                    if (paused) keep() // Where it was sought to: while paused nothing else writes the place
+                    changed()
+                }
+                if (waitWhilePaused()) continue
+                val more = try {
+                    p.advance(s)
+                } catch (e: MediaParser.ParsingException) {
+                    if (!retryStart(e)) throw e
+                    return true
+                }
+                if (!more) {
+                    if (map == null) synchronized(gate) {
+                        if (seekTo >= 0) {
+                            seekTo = -1
+                            pendingPositionMs = -1
+                            Log.w(TAG, "no seek map at the end of the track")
+                        }
+                    }
+                    finish()
+                    if (first && startAt > 0 && seekable && s.canSeek) {
+                        seekStart() // A short track can end before the warmup reaches its usual block count.
+                        continue
+                    }
+                    if (first && retryStart()) return true
+                    // Keep the last track's parser while its output drains: a resume there can still seek back.
+                    // Tracks with a successor don't wait, so a same-format pair still joins without a gap.
+                    if (synchronized(lock) { !queued || queue.next == 0 }) drain()
+                    val again = synchronized(gate) {
+                        if (seekTo >= 0) true else {
+                            seekable = false
+                            ending = true
+                            false
+                        }
+                    }
+                    if (again) continue
+                    return !quit
+                }
+            }
+            return false
+        }
+
+        /**
+         * Gets the decoder ready for another place in the track: made anew from the format it was given. A flush would
+         * do on paper, but a FLAC decoder that is flushed forgets the track's header on this phone (the log says "no
+         * streaminfo metadata block" for every frame after, and the sound is noise), whether it has been through the
+         * end of the stream or not.
+         */
+        private fun resetDecoder() {
+            val c = codec ?: return
+            val f = trackFormat
+            if (f == null) {
+                c.flush()
+                return
+            }
+            codec = null
+            try {
+                c.release()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "release decoder", e)
+            }
+            val d = MediaCodec.createDecoderByType(mime)
+            codec = d
+            d.configure(f, null, null, 0)
+            d.start()
+        }
+
+        /** Lets go of a track's reader and decoder; the output stays, for the track that follows. */
+        private fun release() {
+            try {
+                codec?.release()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "release decoder", e)
+            }
+            codec = null
+            try {
+                parser?.release()
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "release parser", e)
+            }
+            parser = null
+            source?.close()
+        }
+
+        /** The track's format is known: plain samples go on as they are, anything else gets Android's decoder. */
+        private fun begin(f: MediaFormat) {
+            mime = f.getString(MediaFormat.KEY_MIME)!!
+            rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            Log.w(TAG, "track: $f") // One line a track: what the file says it is
+            if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) {
+                // The parser's own key first: Android's has no value for packed 24-bit, and is left out for it.
+                encoding = f.getInteger("exo-pcm-encoding", f.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT))
+                if (encoding == PARSER_24BIT) encoding = AudioFormat.ENCODING_PCM_24BIT_PACKED
+                if (encoding == PARSER_32BIT) encoding = AudioFormat.ENCODING_PCM_32BIT
+                if (encoding !in PLAYABLE) throw IllegalStateException("sample encoding $encoding")
+                sourceBits = bitsOf(encoding)
+                return
+            }
+            if (mime == MediaFormat.MIMETYPE_AUDIO_FLAC) sourceBits = flacBits(f) ?: 16
+            // Deeper than 16-bit: as float, which holds 24 bits exactly; a decoder hands out 16-bit otherwise.
+            if (sourceBits > 16) f.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
+            f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 0), 1 shl 18))
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder // Kept for release also when configure or start refuses it.
+            trackFormat = f
+            decoder.configure(f, null, null, 0)
+            decoder.start()
+        }
+
+        /** One sample of the track, [size] bytes of [held] from [from]: to the decoder, or straight on. */
+        private fun sample(from: Int, size: Int, timeUs: Long) {
+            if (rebase) {
+                rebase = false
+                startMs = maxOf(timeUs, skipToUs) / 1000 // After a seek: the time asked for, where the sound starts
+            }
+            val c = codec
+            if (c == null) {
+                val drop = dropped(timeUs, size)
+                if (drop >= size) return
+                if (direct.capacity() < size) direct = ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder())
+                direct.clear()
+                direct.put(held, from, size)
+                play(direct, drop, size - drop)
+                return
+            }
+            while (!quit && seekTo < 0) {
+                val i = c.dequeueInputBuffer(5_000)
+                if (i >= 0) {
+                    c.getInputBuffer(i)!!.put(held, from, size)
+                    c.queueInputBuffer(i, 0, size, timeUs, 0)
+                    break
+                }
+                decoded(c) // No room: it waits for its output to be taken
+            }
+            decoded(c)
+        }
+
+        /** Takes what the decoder has ready; true once it has given its last. */
+        private fun decoded(c: MediaCodec, wait: Long = 0): Boolean {
+            while (!quit && seekTo < 0) {
+                val o = c.dequeueOutputBuffer(info, wait)
+                if (o == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val made = c.outputFormat
+                    rate = made.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = made.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    encoding = made.getInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                } else if (o >= 0) {
+                    val last = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    val drop = dropped(info.presentationTimeUs, info.size)
+                    if (info.size > drop) play(c.getOutputBuffer(o)!!, info.offset + drop, info.size - drop)
+                    c.releaseOutputBuffer(o, false)
+                    if (last) return true
+                } else {
+                    break
+                }
+            }
+            return false
+        }
+
+        /**
+         * How many of the [size] bytes of samples that start at [timeUs] lie before the time a seek asked for: all of
+         * them, or the first part of the block that reaches it, cut at a whole frame. 0 once that time is reached.
+         */
+        private fun dropped(timeUs: Long, size: Int): Int {
+            if (skipToUs < 0) return 0
+            val frame = channels * when (encoding) {
+                AudioFormat.ENCODING_PCM_16BIT -> 2
+                AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+                else -> 4
+            }
+            if (frame == 0 || rate == 0) return 0
+            val frames = (skipToUs - timeUs) * rate / 1_000_000
+            if (frames <= 0) {
+                skipToUs = -1
+                return 0
+            }
+            if (frames >= size / frame) return size
+            skipToUs = -1
+            return frames.toInt() * frame
+        }
+
+        /** The file has ended: the decoder still holds its last samples. */
+        private fun finish() {
+            val c = codec ?: return
+            while (!quit && seekTo < 0) {
+                val i = c.dequeueInputBuffer(5_000)
+                if (i >= 0) {
+                    c.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    break
+                }
+                decoded(c)
+            }
+            val until = SystemClock.elapsedRealtime() + 2000
+            while (!quit && seekTo < 0 && !decoded(c, 10_000) && SystemClock.elapsedRealtime() < until) Unit
+        }
+
+        /** Samples to the output: 16-bit and packed 24-bit as they are, float and 32-bit packed to 24-bit first. */
+        private fun play(samples: ByteBuffer, from: Int, length: Int) {
+            var data = samples
+            var offset = from
+            var size = length
+            if (first && startAt > 0) {
+                // A Turn on's place: the first of the track isn't heard. It is read and dropped, as far as a few frames
+                // in, so the parser is where it is mid-track (a seek right after the first frame leaves it with bytes
+                // of the frame before it, and it stops on "malformed"), and then the track is sought to where it was,
+                // as for any seek, and plays from there.
+                if (!seekable || source?.canSeek != true) {
+                    synchronized(gate) {
+                        startAt = 0
+                        if (seekTo < 0) pendingPositionMs = 0
+                    }
+                } else {
+                    val frame = channels * when (encoding) {
+                        AudioFormat.ENCODING_PCM_16BIT -> 2
+                        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+                        else -> 4
+                    }
+                    if (rate > 0 && frame > 0) skippedMs += length * 1000.0 / (rate.toDouble() * frame)
+                    skippedBlocks++
+                    if (skippedMs < SKIP_BEFORE_SEEK_MS || skippedBlocks < SKIP_BEFORE_SEEK_BLOCKS) return
+                    seekStart()
+                    return
+                }
+            }
+            if (first) {
+                first = false
+                startSought = false
+                restart = false
+                open()
+            } else if (restart) {
+                restart = false
+                var lead = 0
+                synchronized(gate) {
+                    baseMs = startMs
+                    if (!quit && seekTo < 0 && out != null && !paused && since == 0L) {
+                        out!!.start()
+                        since = SystemClock.elapsedRealtime()
+                        reread() // The headphones' codec may have changed while the output was halted.
+                        lead = ResyncDelay.get(context)
+                        baseMs = startMs - lead
+                    }
+                    if (seekTo < 0) pendingPositionMs = -1
+                }
+                silence(lead)
+            }
+            if (encoding == AudioFormat.ENCODING_PCM_FLOAT || encoding == AudioFormat.ENCODING_PCM_32BIT) {
+                if (packed.capacity() < size) packed = ByteBuffer.allocateDirect(size)
+                size = pack(data, offset, size, encoding, packed)
+                data = packed
+                offset = 0
+            }
+            write(data, offset, size)
+        }
+
+        /** The parser has warmed up, or reached the end of a short track: request the kept place once. */
+        private fun seekStart() {
+            synchronized(gate) {
+                val to = startAt
+                if (to <= 0 || quit) return
+                startAt = 0
+                Log.w(TAG, "start at $to ms after $skippedBlocks blocks")
+                startSought = true
+                seekTo = to
+            }
+        }
+
+        /** A kept seek produced no audio: retry once, without advancing the queue or replacing a newer seek. */
+        private fun retryStart(cause: MediaParser.ParsingException? = null): Boolean = synchronized(gate) {
+            if (!startSought || seekTo >= 0 || quit) return false
+            Log.w(TAG, "kept place not reached, from the start", cause)
+            startSought = false
+            pendingPositionMs = 0
+            again = true
+            true
+        }
+
+        /** True after a pause that a seek or the end broke: the loop looks at those first. */
+        private fun waitWhilePaused(): Boolean {
+            synchronized(gate) {
+                if (!paused || quit || seekTo >= 0) return false
+                gate.wait(500)
+                return true
+            }
+        }
+
+        /**
+         * The track's first samples are here: an output for them. The one the track before left open, when that had
+         * the same rate, depth and channels, so the two follow each other without a gap; else that one plays out
+         * first and a new one opens.
+         */
+        private fun open() {
+            if (channels > 2) throw IllegalStateException("$channels channels")
+            if (encoding !in PLAYABLE) throw IllegalStateException("sample encoding $encoding")
+            val bits = if (bitsOf(encoding) == 16) 16 else 24
+            var o = out
+            val same = o != null && rate == outRate && bits == outBits && channels == outChannels
+            if (o != null && !same) {
+                drain()
+                shut()
+                o = null
+            }
+            if (quit) return
+            if (o == null) {
+                o = Output.open(audio, rate, bits, channels) ?: throw IllegalStateException("no output for $rate Hz, $bits-bit")
+            }
+            val name = if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) containerName(parser!!.parserName) else codecName(mime)
+            // What reaches the output: a decoder that hands out 16-bit for a deeper source has cut it down already.
+            val sound = Playing(name, rate, minOf(sourceBits, bits).coerceAtLeast(16), channels, o.outputRate, o.direct)
+            var lead = 0
+            synchronized(gate) {
+                out = o // Also when the thread was told to quit meanwhile: it still has to let go of it
+                if (quit) return // Paused by then, and to stay so
+                playing = sound
+                // What the output still holds of the track before plays first.
+                lagMs = if (same) {
+                    val elapsed = ranMs + if (since == 0L) 0 else SystemClock.elapsedRealtime() - since
+                    (lagMs + writtenMs - elapsed).coerceAtLeast(0)
+                } else 0
+                outRate = rate
+                outBits = bits
+                outChannels = channels
+                latencyMs = o.latencyMs
+                baseMs = startMs
+                writtenBytes = 0
+                ranMs = 0
+                between = false
+                underBase = o.underruns // An output kept from the track before counts on: this track's are from here
+                this@Player.underruns = 0
+                if (!paused) {
+                    o.start() // Nothing new to one that plays on; one a seek has halted meanwhile starts again
+                    since = SystemClock.elapsedRealtime()
+                    this@Player.state = PlayState.PLAYING
+                    if (!same) { // A stream that starts anew: its silence first, counted as played
+                        lead = ResyncDelay.get(context)
+                        baseMs = startMs - lead
+                    }
+                } else {
+                    since = 0
+                    this@Player.state = PlayState.PAUSED
+                }
+                if (seekTo < 0) pendingPositionMs = -1
+            }
+            changed()
+            silence(lead)
+        }
+
+        /** [ms] of silence to the output, before the sound that follows; written like sound, so the counts hold. */
+        private fun silence(ms: Int) {
+            val total = silenceBytes(outRate, outChannels, outBits, ms)
+            if (total == 0) return
+            val frame = outChannels * (outBits / 8)
+            val zeros = ByteBuffer.allocateDirect(minOf(total, 1 shl 16) / frame * frame) // Direct buffers start as zeros
+            var left = total
+            while (left > 0 && !quit && seekTo < 0) {
+                val n = minOf(left, zeros.capacity())
+                write(zeros, 0, n)
+                left -= n
+            }
+        }
+
+        private fun write(data: ByteBuffer, from: Int, size: Int) {
+            var offset = from
+            var left = size
+            while (left > 0 && !quit && seekTo < 0) {
+                if (waitWhilePaused()) continue
+                val o = out!!
+                val n = o.write(data, offset, left)
+                if (n < 0) throw IllegalStateException("write $n")
+                if (n == 0) sleep(10) // Paused in between: the wait above takes over
+                offset += n
+                left -= n
+                synchronized(gate) { writtenBytes += n }
+                val dry = o.underruns - underBase
+                if (dry != this@Player.underruns && dry > 0) { // Shown on the screen, once for each time
+                    this@Player.underruns = dry
+                    changed()
+                }
+            }
+        }
+
+        /**
+         * Lets go of the output. Of a track given up, what still waits is dropped first: left there, it plays before
+         * the next track. Here and not at the pause, as a write under way then still adds to it.
+         */
+        private fun shut() {
+            synchronized(gate) {
+                out?.let {
+                    if (quit) it.flush()
+                    it.close()
+                }
+                out = null
+                since = 0
+            }
+        }
+
+        /** Lets the output play what it still holds. */
+        private fun drain() {
+            while (!quit && seekTo < 0 && synchronized(gate) { out != null && played() < writtenMs }) sleep(50)
+        }
+    }
+}
+
+/** The parser's own numbers for packed 24-bit and 32-bit on some Androids, as a Legion Tab's: the same samples. */
+private const val PARSER_24BIT = 0x20000000
+private const val PARSER_32BIT = 0x30000000
+
+private val PLAYABLE = setOf(
+    AudioFormat.ENCODING_PCM_16BIT,
+    AudioFormat.ENCODING_PCM_24BIT_PACKED,
+    AudioFormat.ENCODING_PCM_32BIT,
+    AudioFormat.ENCODING_PCM_FLOAT,
+)
+
+private fun bitsOf(encoding: Int) = when (encoding) {
+    AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_24BIT_PACKED, AudioFormat.ENCODING_PCM_32BIT -> 24
+    else -> 16
+}
+
+/** Float or 32-bit samples from [data] as packed 24-bit in [to]; the bytes it made. */
+private fun pack(data: ByteBuffer, offset: Int, size: Int, encoding: Int, to: ByteBuffer): Int {
+    val from = data.duplicate().order(ByteOrder.nativeOrder())
+    from.limit(offset + size).position(offset)
+    to.clear()
+    while (from.remaining() >= 4) {
+        val v = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+            Math.round(from.float * 8388608f).coerceIn(-8388608, 8388607)
+        } else {
+            from.int shr 8
+        }
+        to.put(v.toByte()).put((v shr 8).toByte()).put((v shr 16).toByte())
+    }
+    return to.position()
+}
+
+/** The depth a FLAC stream says it has, from the stream description the parser hands on with the format. */
+private fun flacBits(f: MediaFormat): Int? {
+    val b = f.getByteBuffer("csd-0") ?: return null
+    // "fLaC", a 4-byte block header, then the description: 10 bytes of sizes, 20 bits of rate, 3 of channels, 5 of depth
+    if (b.remaining() < 22) return null
+    val at = b.position() + 20
+    return (((b.get(at).toInt() and 0x01) shl 4) or ((b.get(at + 1).toInt() and 0xF0) shr 4)) + 1
+}
+
+/** The Read-ahead buffer setting: how much of a track is fetched ahead of what plays, in KB. */
+object ReadAhead {
+    val CHOICES = intArrayOf(512, 1024, 2048, 4096)
+    private const val DEFAULT = 1024 // About three seconds of a 96 kHz 24-bit FLAC, nine of a 44.1 kHz 16-bit one
+
+    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
+
+    fun get(c: Context) = prefs(c).getInt("read_ahead_kb", DEFAULT).takeIf { it in CHOICES } ?: DEFAULT
+
+    fun set(c: Context, kb: Int) = prefs(c).edit().putInt("read_ahead_kb", kb).apply()
+}
+
+/**
+ * The Resync delay setting: how much digital silence the output plays ahead of the sound each time its stream starts
+ * anew (a first track, a resume, a seek), in ms. Headphones and DACs need a moment to lock onto a new stream, and what
+ * comes in that moment can crackle or be lost; with the silence in front, they lock unheard.
+ */
+object ResyncDelay {
+    val CHOICES = intArrayOf(125, 250, 500, 1000)
+    private const val DEFAULT = 250
+
+    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
+
+    fun get(c: Context) = prefs(c).getInt("silence_ms", DEFAULT).takeIf { it in CHOICES } ?: DEFAULT
+
+    fun set(c: Context, ms: Int) = prefs(c).edit().putInt("silence_ms", ms).apply()
+}
+
+/** The bytes of [ms] of silence for an output of [rate] Hz, [channels] and [bits] (16 or packed 24): whole frames. */
+internal fun silenceBytes(rate: Int, channels: Int, bits: Int, ms: Int): Int {
+    val frame = channels * (bits / 8)
+    return if (rate <= 0 || frame <= 0 || ms <= 0) 0 else (rate.toLong() * ms / 1000).toInt() * frame
+}
+
+/** The 16-bit samples of [from] as packed 24-bit at the start of [to], each with a zero byte below it. */
+internal fun widen(from: ByteBuffer, offset: Int, length: Int, to: ByteBuffer) {
+    for (i in 0 until length / 2) {
+        to.put(3 * i, 0)
+        to.put(3 * i + 1, from.get(offset + 2 * i))
+        to.put(3 * i + 2, from.get(offset + 2 * i + 1))
+    }
+}
+
+private val BYTE_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
+
+/** Returns the representation's total size (-1 if unknown), not just this response's length. */
+internal fun streamSize(code: Int, range: String?, length: Long, from: Long): Long {
+    if (code == HttpURLConnection.HTTP_OK && from == 0L) return length
+    if (code != HttpURLConnection.HTTP_PARTIAL) throw IOException("HTTP $code for byte $from")
+    val match = range?.let(BYTE_RANGE::matchEntire) ?: throw IOException("Missing or invalid Content-Range")
+    val start = match.groupValues[1].toLongOrNull() ?: throw IOException("Invalid range start")
+    val end = match.groupValues[2].toLongOrNull() ?: throw IOException("Invalid range end")
+    val total = match.groupValues[3].let {
+        if (it == "*") -1L else it.toLongOrNull() ?: throw IOException("Invalid range size")
+    }
+    if (start != from || end < start || end == Long.MAX_VALUE ||
+        (total >= 0 && end >= total) || (length >= 0 && length != end - start + 1)
+    ) throw IOException("Unexpected Content-Range")
+    return total
+}
+
+/** A track's bytes as the parser reads them, from wherever they are. */
+internal interface Source : MediaParser.SeekableInputReader {
+    /** Another place in the track can be read from: a resume or a seek may ask for one. */
+    val canSeek: Boolean
+
+    /** Ends a read that waits, from any thread, and lets go of what it holds. */
+    fun close()
+}
+
+/**
+ * Where an MP3 file of one bit rate says that its first frame holds a table of places: the byte with that bit, or -1
+ * for a file without one, or of another kind. The frame is the one named "Info", right where the sound starts: after
+ * an ID3 tag, if the file begins with one. [read] fills its array from a place in the file, and says how many bytes.
+ */
+internal fun infoTable(read: (at: Long, into: ByteArray) -> Int): Long {
+    val tag = ByteArray(10)
+    var at = 0L
+    if (read(0, tag) == tag.size && tag[0] == 'I'.code.toByte() && tag[1] == 'D'.code.toByte() && tag[2] == '3'.code.toByte()) {
+        // Its length in four bytes of seven bits; a footer, where flagged, is as long as the header.
+        val size = (6..9).fold(0L) { n, i -> n shl 7 or (tag[i].toLong() and 0x7F) }
+        at = 10 + size + if (tag[5].toInt() and 0x10 != 0) 10 else 0
+    }
+    val frame = ByteArray(4)
+    if (read(at, frame) != frame.size) return -1
+    val version = frame[1].toInt() shr 3 and 3 // 3: MPEG-1; 2 and 0: the half rates; 1: none
+    val layer3 = frame[1].toInt() shr 1 and 3 == 1
+    if (frame[0] != 0xFF.toByte() || frame[1].toInt() and 0xE0 != 0xE0 || version == 1 || !layer3) return -1
+    val mono = frame[3].toInt() shr 6 and 3 == 3
+    val name = at + 4 + if (version == 3) (if (mono) 17 else 32) else (if (mono) 9 else 17) // After the frame's own start
+    val info = ByteArray(8) // The name, and four bytes of what follows it: the table is bit 4 of the last
+    if (read(name, info) != info.size || String(info, 0, 4, Charsets.ISO_8859_1) != "Info") return -1
+    return if (info[7].toInt() and INFO_TABLE != 0) name + 7 else -1
+}
+
+private const val INFO_TABLE = 4
+
+/**
+ * A file of this device's library, read where it is: nothing to fetch ahead, and any place in it at once.
+ *
+ * An MP3 file of one bit rate may have a table of a hundred places in its first frame, each a 256th of the file at
+ * its finest: a reader that seeks by it lands seconds off in an hour's file, and a resume, which seeks to where the
+ * track was heard, jumps. Without the table the reader counts the place from the bit rate, which is exact to a frame.
+ * So the bit that says the table is there reads as unset; the rest of that frame, with what it says of the track's
+ * first and last samples, is read as it is.
+ */
+internal class FileSource(context: Context, uri: String) : Source {
+    private val file = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r") ?: throw FileNotFoundException(uri)
+    private val channel = FileInputStream(file.fileDescriptor).channel
+    private val table = try {
+        infoTable { at, into -> channel.read(ByteBuffer.wrap(into), at) }
+    } catch (e: IOException) {
+        -1L
+    }
+
+    override val canSeek get() = true
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val at = channel.position()
+        val n = channel.read(ByteBuffer.wrap(buffer, offset, length))
+        if (table >= at && table - at < n) {
+            val i = offset + (table - at).toInt()
+            buffer[i] = (buffer[i].toInt() and INFO_TABLE.inv()).toByte()
+        }
+        return n
+    }
+
+    override fun getPosition() = channel.position()
+
+    override fun getLength() = channel.size()
+
+    override fun seekToPosition(position: Long) {
+        channel.position(position)
+    }
+
+    override fun close() {
+        try {
+            channel.close() // A read under way on the player's thread ends with it
+            file.close()
+        } catch (e: IOException) {
+            Log.w(TAG, "close file", e)
+        }
+    }
+}
+
+/**
+ * The file over HTTP, as the parser reads it, fetched ahead of it: a thread of its own keeps up to [capacity] bytes
+ * waiting, so a pause in the network isn't heard until those have played. A seek to a place that is waiting already
+ * costs nothing; one elsewhere asks the server for the file from there, as a range. A fetch the network drops is
+ * tried once more from where it was.
+ */
+internal class HttpSource(private val url: String, capacity: Int) : Source {
+    private val lock = Object()
+    private val ring = ByteArray(capacity)
+    private var head = 0 // Where in ring the next byte to hand over is
+    private var count = 0 // Bytes waiting
+    private var at = 0L // The place in the file of the next byte to hand over
+    private var size = -1L
+    private var answered = false // The server has answered once: the file's size is known, if it tells
+    private var ended = false // The fetch reached the file's end
+    private var failed: IOException? = null
+    private var turn = 0 // Counts the fetches: one a seek has replaced sees it and stops
+    private var fetching = false
+    private var connection: HttpURLConnection? = null
+    private var closed = false
+
+    /** The server confirms byte ranges; without that, a resume must not turn into an unsolicited rewind. */
+    @Volatile
+    override var canSeek = false
+        private set
+
+    /** Starts a fetch from [from], in place of any other; under lock. */
+    private fun fetch(from: Long) {
+        val mine = ++turn
+        head = 0
+        count = 0
+        ended = false
+        failed = null
+        fetching = true
+        connection?.disconnect() // A fetch waiting for the network ends at once
+        Thread({ run(from, mine) }, "fetch").start()
+    }
+
+    private fun run(from: Long, mine: Int) {
+        var place = from
+        var tries = 0
+        var stream: InputStream? = null
+        var own: HttpURLConnection? = null
+        val chunk = ByteArray(16 * 1024)
+        try {
+            while (true) {
+                try {
+                    if (stream == null) {
+                        val c = URL(url).openConnection() as HttpURLConnection
+                        own = c
+                        synchronized(lock) {
+                            if (mine != turn || closed) return
+                            connection = c
+                        }
+                        c.connectTimeout = 10_000
+                        c.readTimeout = 15_000
+                        c.setRequestProperty("Accept-Encoding", "identity") // As it is: a packed reply's length isn't the file's
+                        if (place > 0) c.setRequestProperty("Range", "bytes=$place-")
+                        val code = c.responseCode
+                        val total = streamSize(code, c.getHeaderField("Content-Range"), c.contentLengthLong, place)
+                        synchronized(lock) {
+                            if (mine != turn || closed) return
+                            if (size >= 0 && total >= 0 && size != total) throw IOException("Stream size changed")
+                            if (total >= 0) size = total
+                            canSeek = code == HttpURLConnection.HTTP_PARTIAL ||
+                                c.getHeaderField("Accept-Ranges")?.trim()?.equals("bytes", ignoreCase = true) == true
+                            answered = true
+                            lock.notifyAll()
+                        }
+                        stream = c.inputStream
+                    }
+                    val n = stream!!.read(chunk)
+                    synchronized(lock) {
+                        if (mine != turn || closed) return
+                        if (n < 0) {
+                            if (size >= 0 && place < size) throw IOException("Incomplete stream")
+                            ended = true
+                            lock.notifyAll()
+                            return
+                        }
+                        var put = 0
+                        while (put < n) {
+                            while (count == ring.size && mine == turn && !closed) lock.wait() // Full: until some is taken
+                            if (mine != turn || closed) return
+                            val tail = (head + count) % ring.size
+                            val k = minOf(n - put, ring.size - count, ring.size - tail)
+                            System.arraycopy(chunk, put, ring, tail, k)
+                            count += k
+                            put += k
+                            lock.notifyAll()
+                        }
+                    }
+                    place += n
+                    tries = 0
+                } catch (e: IOException) {
+                    own?.disconnect()
+                    stream = null
+                    synchronized(lock) {
+                        if (mine != turn || closed) return
+                        if (++tries > 1) {
+                            failed = e
+                            answered = true
+                            lock.notifyAll()
+                            return
+                        }
+                    }
+                }
+            }
+        } catch (e: RuntimeException) {
+            // What Android's own fetching throws beyond its errors, as for an address with a port no network has:
+            // the track fails as it does on an error, where the thread's end would leave the reader waiting, or
+            // take the app with it.
+            synchronized(lock) {
+                if (mine != turn || closed) return
+                failed = IOException("Stream fetch failed", e)
+                answered = true
+                lock.notifyAll()
+            }
+        } finally {
+            own?.disconnect()
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        synchronized(lock) {
+            if (!fetching) fetch(at)
+            while (count == 0) {
+                if (closed) throw IOException("closed")
+                failed?.let { throw it }
+                if (ended) return -1
+                lock.wait()
+            }
+            val k = minOf(length, count, ring.size - head)
+            System.arraycopy(ring, head, buffer, offset, k)
+            head = (head + k) % ring.size
+            count -= k
+            at += k
+            lock.notifyAll() // Room for the fetch
+            return k
+        }
+    }
+
+    override fun getPosition() = synchronized(lock) { at }
+
+    override fun getLength(): Long {
+        synchronized(lock) {
+            if (!fetching) fetch(at)
+            while (!answered && !closed) lock.wait()
+            return size
+        }
+    }
+
+    override fun seekToPosition(position: Long) {
+        synchronized(lock) {
+            if (fetching && position >= at && position - at <= count) { // Fetched already: on from there
+                val skip = (position - at).toInt()
+                head = (head + skip) % ring.size
+                count -= skip
+                at = position
+                lock.notifyAll()
+            } else {
+                at = position
+                fetch(position)
+            }
+        }
+    }
+
+    override fun close() {
+        synchronized(lock) {
+            closed = true
+            turn++
+            connection?.disconnect()
+            lock.notifyAll()
+        }
+    }
+}

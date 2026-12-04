@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The device's own music: what Android's index says is there, and the files themselves. Asked for at the first
+         start. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <!-- Fetching what plays and answering controllers, on the local network; the address shown is the Wi-Fi's. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- From Android 17: without it Android drops what the app sends to, and gets from, the local network. Asked
+         for when the Sonos room is turned on. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- To hear a controller's search of the network, which Wi-Fi keeps from apps otherwise. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- While a track plays with the screen off. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- To ask Android's mixer for bit-perfect output to a USB DAC, where it offers it. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- enableOnBackInvokedCallback: predictive back (the peek home) on Android 14 and 15 too; 16 has
+         it by default. usesCleartextTraffic: music servers and many stations at home speak plain http. -->
+    <application
+        android:name=".App"
+        android:dataExtractionRules="@xml/backup_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.SoPlay"
+        android:usesCleartextTraffic="true">
+
+        <!-- No fixed orientation here: upright on a phone only, decided in code (uprightOnPhone). configChanges: a
+             tablet turned, or the window resized, lays the same screen out anew, on the page it was on. singleTop: a
+             tap on the notification comes back to the screen that is there. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".PlayerService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+    </application>
+</manifest>
