@@ -44,6 +44,8 @@ private const val RESUME_MIN_MS = 3000L // A place nearer the start than this is
 private const val KEEP_AFTER_MS = 1000L // A change is written this long after it, with those that came meanwhile
 private const val PLACE_FILE = "place" // Beside the queue's file: where in the track it is, alone (Queue.keepPlace)
 private const val PLACE_EVERY_MS = 5000L // That is written this often while a track plays: the most a sudden end loses
+private const val LONG_MS = 15 * 60_000L // A track this long, as a podcast's episode, keeps its place (Places)
+private const val NEAR_END_MS = 30_000L // Left this close to its end, it has been heard: it starts over
 
 /**
  * What plays: the source's format, the rate the output behind it runs at (0: unknown), and whether that is the
@@ -83,6 +85,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     private val lock = Any()
     private var worker: Worker? = null
     private val queue = Queue() // Under lock
+    private val places = Places(context) // Where the long tracks were left
 
     // The commands that change what plays run one at a time, in the order they came. A controller's, a headset's key
     // and the screen's button each come on a thread of their own, and most are two steps, a stop and a start, which
@@ -221,8 +224,14 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     /** While a track plays: where it is, written every few seconds, for a start after an end without a word. */
     private fun keepPlaying() {
         try {
-            if (state != PlayState.PLAYING) return
-            synchronized(kept) { if (!down) keepPlace(synchronized(lock) { place() }) }
+            synchronized(kept) {
+                if (down) return
+                val where = synchronized(lock) {
+                    if (state != PlayState.PLAYING) return
+                    place().also(::leave)
+                }
+                keepPlace(where)
+            }
         } catch (e: RuntimeException) { // The next one still runs
             Log.w(TAG, "place", e)
         }
@@ -235,6 +244,13 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     private fun place(): Pair<String, Long> {
         val w = worker ?: return restUri to restMs
         return uri to w.positionMs()
+    }
+
+    /** Notes where the track is left, for its next start (Places); under lock with the track and its length. */
+    private fun leave(where: Pair<String, Long>) {
+        val (at, ms) = where
+        // The length its description tells goes first: it is the one of the track that is set.
+        if (at == uri && localTrack(at)) places.leave(at, ms, didlDuration(meta).takeIf { it > 0 } ?: durationMs)
     }
 
     /** What was kept, at the start; nothing where there is no file, or one that isn't what write wrote. */
@@ -349,7 +365,10 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     val queued get() = transport == queueUri
 
     /** Where the track is; stopped, where the next Play starts it, when a place is kept for it. */
-    val positionMs get() = synchronized(lock) { worker?.positionMs() ?: if (restUri == uri) restMs else 0L }
+    val positionMs get() = synchronized(lock) { worker?.positionMs() ?: if (restUri == uri) restMs else places.get(uri) }
+
+    /** The track's length: as the player found it while the track is loaded, else as its description says; 0 for none. */
+    fun lengthMs() = synchronized(lock) { durationMs.takeIf { it > 0 } ?: didlDuration(meta) }
 
     // Another app that starts playing, or a call: pause, and stay paused.
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -432,7 +451,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 w.resume()
             } else {
                 state = PlayState.LOADING
-                val at = if (restUri == uri) restMs else 0L // Where the track was when the room went off, once
+                // Where the track was when the room went off, once; else where a long one was left.
+                val at = if (restUri == uri) restMs else places.get(uri)
                 restUri = ""
                 restMs = 0
                 worker = Worker(checkNotNull(url), at).also { it.start() }
@@ -460,13 +480,14 @@ class Player(private val context: Context, id: String, private val tell: () -> U
 
     private fun stopNow() {
         halt()
-        keep() // A stopped track starts over
+        keep() // A stopped track starts over, a long one aside: it goes on from where it was left
         changed()
     }
 
     /** Ends what plays, and waits until its output is let go. */
     private fun halt() {
         val w = synchronized(lock) {
+            leave(place())
             restUri = "" // What plays next isn't where the kept place was
             restMs = 0
             worker.also { worker = null }
@@ -480,11 +501,11 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     }
 
     /**
-     * Lets go of the output and keeps the place: the next Play starts the track from where it was. For a player left
-     * paused that nobody is looking at; it doesn't wait.
+     * Stops, lets go of the output and keeps the place: the next Play starts the track from where it was. For an app
+     * that was closed; it doesn't wait.
      */
     fun rest() = soon {
-        if (state != PlayState.PAUSED) return@soon // A Play came before this turn: nothing rests
+        if (state == PlayState.STOPPED) return@soon // Nothing loaded: a place kept before stays
         val (at, ms) = synchronized(lock) { place() }
         halt()
         synchronized(lock) {
@@ -521,6 +542,14 @@ class Player(private val context: Context, id: String, private val tell: () -> U
 
     /** False when nothing is loaded and there is nothing a Play would start. */
     fun seek(ms: Long): Boolean = inTurn(false) { seekNow(ms) }
+
+    /** Relative to the track that is current in this turn, including any pending seek. */
+    fun quickSkip(seconds: Int) = soon {
+        synchronized(lock) {
+            val length = lengthMs()
+            if (length > 0) seekNow((positionMs + seconds * 1000L).coerceIn(0, length))
+        }
+    }
 
     private fun seekNow(ms: Long): Boolean {
         synchronized(lock) {
@@ -628,8 +657,9 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             if (!queued || worker !== from) return null
             keep() // The place moves: on, or back to the first track
             if (!queue.advance()) return null // Back at its first track; shown once the last one has played out
-            from.betweenTracks()
+            durationMs = 0 // The old output may still drain, but its length is not the next track's.
             sync()
+            from.betweenTracks(places.get(uri))
             underruns = 0 // The next track starts with none, also while it loads
             playable(uri)
         }
@@ -692,13 +722,16 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             }
         }
 
-        /** Called while the queue moves under Player.lock, so the new track never inherits the old one's time. */
-        fun betweenTracks() = synchronized(gate) {
+        /**
+         * Called while the queue moves under Player.lock, so the new track never inherits the old one's time. [at]:
+         * where it starts, as a long one that was left; 0 for its beginning.
+         */
+        fun betweenTracks(at: Long) = synchronized(gate) {
             between = true
             ending = false
-            startAt = 0
+            startAt = at
             startSought = false
-            pendingPositionMs = -1
+            pendingPositionMs = if (at > 0) at else -1
         }
 
         fun pause() {
@@ -868,7 +901,14 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                         again = false
                         continue
                     }
+                    places.forget(url) // Heard to its end: the next time it starts over
                     url = following(this) ?: break
+                    // A place in the new track is sought to, which drops what the output holds: the one before plays
+                    // out first, and the new one gets an output of its own, with its silence ahead.
+                    if (startAt > 0) {
+                        drain()
+                        shut()
+                    }
                 }
                 if (!quit) drain()
             } catch (e: Exception) {
@@ -1407,6 +1447,45 @@ private fun flacBits(f: MediaFormat): Int? {
     if (b.remaining() < 22) return null
     val at = b.position() + 20
     return (((b.get(at).toInt() and 0x01) shl 4) or ((b.get(at + 1).toInt() and 0xF0) shr 4)) + 1
+}
+
+/**
+ * Where each long track of the library was left, so that its next start goes on from there: a podcast's episode or a
+ * mix of [LONG_MS] or more, not a song. A track played to its end, or left that close to it or to its start, starts
+ * over. Kept by the track's address, in the app's own settings.
+ */
+internal class Places(context: Context) {
+    private val prefs = context.getSharedPreferences("places", Context.MODE_PRIVATE)
+
+    fun get(uri: String) = prefs.getLong(uri, 0)
+
+    fun leave(uri: String, ms: Long, lengthMs: Long) {
+        if (!localTrack(uri)) return
+        val keep = placeLeft(ms, lengthMs) ?: return
+        if (keep > 0) prefs.edit().putLong(uri, keep).apply() else forget(uri)
+    }
+
+    fun forget(uri: String) {
+        if (prefs.contains(uri)) prefs.edit().remove(uri).apply()
+    }
+}
+
+/** What a track of [lengthMs] left at [ms] keeps: that place; 0 to start over; null for a track too short to keep one. */
+internal fun placeLeft(ms: Long, lengthMs: Long): Long? = when {
+    lengthMs < LONG_MS -> null
+    ms < RESUME_MIN_MS || ms > lengthMs - NEAR_END_MS -> 0
+    else -> ms
+}
+
+/** The Quick skip setting: how far Now Playing's two skip buttons go, in seconds; 0, as at first, for no buttons. */
+object QuickSkip {
+    val CHOICES = intArrayOf(0, 5, 10, 15, 30)
+
+    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
+
+    fun get(c: Context) = prefs(c).getInt("quick_skip_s", 0).takeIf { it in CHOICES } ?: 0
+
+    fun set(c: Context, s: Int) = prefs(c).edit().putInt("quick_skip_s", s).apply()
 }
 
 /** The Read-ahead buffer setting: how much of a track is fetched ahead of what plays, in KB. */

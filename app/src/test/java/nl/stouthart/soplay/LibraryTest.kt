@@ -141,18 +141,28 @@ class LibraryTest {
     }
 
     @Test
-    fun anAlbumIsUnderEachGenreItsTracksName() {
-        val l = library(track(1, "a", 1, genre = "Jazz"), track(2, "b", 1, genre = "Blues"), track(3, "a", 2, genre = "jazz"), track(4, "a", 3, genre = "Jazz"))
+    fun aGenreHasItsTracksByTitle() {
+        val l = library(track(1, "b", 1, genre = "Jazz"), track(2, "b", 1, genre = "Blues"), track(3, "a", 2, genre = "jazz"), track(4, "c", 3, genre = "Jazz"))
         assertEquals(listOf("Blues", "Jazz"), l.genres.map { it.name }) // "Jazz" and "jazz" are one genre
-        assertEquals(listOf(1L), l.genres[0].albums.map { it.id })
-        assertEquals(listOf(1L, 2L, 3L), l.genres[1].albums.map { it.id })
+        assertEquals(listOf(2L), l.genres[0].tracks.map { it.id })
+        assertEquals(listOf(3L, 1L, 4L), l.genres[1].tracks.map { it.id })
     }
 
     @Test
-    fun anAlbumInTwoGenresSpellingsIsThereOnce() {
+    fun playlistsGoByNameAndOneIsTheSameUntilItListsAnother() {
+        val t = track(1, "a", 1)
+        val named = listOf(Playlist("/b.m3u", "b", listOf(t)), Playlist("/a.m3u", "A", listOf(t)))
+        val l = Library.of(music, listOf(t), String.CASE_INSENSITIVE_ORDER, "Various", named)
+        assertEquals(listOf("A", "b"), l.playlists.map { it.name })
+        assertTrue(named[0].same(Playlist("/b.m3u", "b", listOf(t.copy()))))
+        assertFalse(named[0].same(Playlist("/b.m3u", "b", listOf(t, t))))
+    }
+
+    @Test
+    fun aGenreInTwoSpellingsIsOne() {
         val l = library(track(1, "a", 1, genre = "Podcast"), track(2, "b", 1, genre = "podcast"))
         assertEquals(listOf("Podcast"), l.genres.map { it.name })
-        assertEquals(listOf(1L), l.genres.single().albums.map { it.id })
+        assertEquals(listOf(1L, 2L), l.genres.single().tracks.map { it.id })
     }
 
     @Test
@@ -201,9 +211,11 @@ class LibraryTest {
         val again = library(track(1, "One", 7, place = 1), track(2, "Two", 7, place = 2))
         assertTrue(was.albums[0].same(again.albums[0]))
         assertTrue(was.artists[0].same(again.artists[0]))
+        assertTrue(was.genres[0].same(again.genres[0]))
         val more = library(track(1, "One", 7, place = 1), track(2, "Two", 7, place = 2), track(3, "Three", 7, place = 3))
         assertFalse(was.albums[0].same(more.albums[0]))
         assertFalse(was.artists[0].same(more.artists[0]))
+        assertFalse(was.genres[0].same(more.genres[0]))
         val renamed = library(track(1, "One", 7, place = 1), track(2, "Deux", 7, place = 2))
         assertFalse(was.albums[0].same(renamed.albums[0]))
     }

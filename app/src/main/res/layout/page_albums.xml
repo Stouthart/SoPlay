@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The albums of one artist or genre, as tiles, which scroll under the page's head. -->
+<!-- The albums of one artist, as tiles, which scroll under the page's head. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">

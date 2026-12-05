@@ -18,9 +18,15 @@ import android.util.Log
 
 private const val CHANNEL = "player"
 
+// The notification's two numbers: with the media controls, and plain. A change of number has Android take the other
+// one away. Without that the media controls would stay: SoPlay asks for no permission to notify, so Android shows its
+// media notifications alone, and drops a plain one that was to replace them under the same number.
+private const val MEDIA_NOTE = 1
+private const val PLAIN_NOTE = 2
+
 /**
- * What keeps the app going with the screen off: there, in the foreground, while a track is loaded or the room is on
- * (App.wanted), and gone otherwise. While the room is on it is the speaker too: the server controllers talk to, and
+ * What keeps the app going with the screen off: there, in the foreground, while a track is loaded or the room is up
+ * (App.wanted), and gone otherwise. While the room is up it is the speaker too: the server controllers talk to, and
  * the answer to their search. The player itself is the app's, and outlives it.
  */
 class PlayerService : Service() {
@@ -81,7 +87,9 @@ class PlayerService : Service() {
 
     /** False where Android refuses it, as a start from the background: the service ends. */
     private fun foreground(): Boolean = try {
-        startForeground(1, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        val n = notification()
+        val id = if (n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) MEDIA_NOTE else PLAIN_NOTE
+        startForeground(id, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         true
     } catch (e: Exception) {
         Log.w(TAG, "startForeground", e)
@@ -91,10 +99,10 @@ class PlayerService : Service() {
 
     /**
      * After a change of what plays, of the room setting or of Media controls, on the main thread: the speaker is up
-     * while the room is on, the device awake while a track plays, and the notification says what plays.
+     * while the room is (App.roomUp), the device awake while a track plays, and the notification says what plays.
      */
     fun update() {
-        val room = Room.get(this)
+        val room = app.roomUp
         if (room != serving) {
             serving = room
             if (room) {
@@ -123,12 +131,14 @@ class PlayerService : Service() {
     }
 
     /**
-     * The app swiped away from the recent apps, with the room off and nothing playing: a track left paused lets go of
-     * its output, its place kept, and with that this ends. A room that is on stays on, and so does what plays.
+     * The app swiped away from the recent apps: it is closed. The room shuts at once, its setting as it was, and
+     * what plays or is paused stops, its place kept; with that, this ends. The room is up again when the screen next
+     * shows.
      */
     override fun onTaskRemoved(root: Intent?) {
-        val state = app.player.state
-        if (!Room.get(this) && state == PlayState.PAUSED) app.player.rest()
+        app.closed = true
+        app.player.rest() // In its turn: the room doesn't wait for it
+        app.sync()
     }
 
     override fun onDestroy() {

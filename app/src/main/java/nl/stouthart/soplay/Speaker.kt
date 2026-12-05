@@ -66,7 +66,10 @@ class Speaker(private val context: Context, private val id: String, private val 
     fun handle(call: Call): Reply = when (call.service) {
         // A command takes one turn for all of it: where "next" is, or the place a seek counts from, is read in the
         // same turn as the change, and the answer tells of that change. What only asks doesn't wait for a turn.
-        "AVTransport" -> if (call.action.startsWith("Get")) transport(call) else player.inTurn(Reply.error(501)) { transport(call) }
+        "AVTransport" -> if (call.action.startsWith("Get")) transport(call) else player.inTurn(Reply.error(501)) {
+            // A command on its way as the room shut has its turn after that: refused, so it starts nothing.
+            if ((context.applicationContext as App).roomUp) transport(call) else Reply.error(501)
+        }
         "RenderingControl" -> rendering(call)
         "ContentDirectory" -> directory(call)
         "ZoneGroupTopology" -> when (call.action) {

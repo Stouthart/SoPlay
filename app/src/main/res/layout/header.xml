@@ -76,31 +76,44 @@
             android:visibility="gone" />
     </LinearLayout>
 
-    <!-- The library's alone: albums as tiles, or the artists, songs or genres as a list. -->
-    <nl.stouthart.soplay.Choices
-        android:id="@+id/kind"
+    <!-- The library's alone: albums as tiles, or the artists, songs, genres or playlists as a list. Where the screen has
+         no room for the five names, the row scrolls sideways, to the edges of the screen. -->
+    <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
         android:layout_marginBottom="10dp"
+        android:clipToPadding="false"
+        android:overScrollMode="ifContentScrolls"
+        android:paddingHorizontal="16dp"
+        android:scrollbars="none"
         android:visibility="gone">
 
-        <TextView
-            style="@style/Segment"
-            android:text="@string/albums" />
+        <nl.stouthart.soplay.Choices
+            android:id="@+id/kind"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content">
 
-        <TextView
-            style="@style/Segment"
-            android:text="@string/artists" />
+            <TextView
+                style="@style/Segment"
+                android:text="@string/albums" />
 
-        <TextView
-            style="@style/Segment"
-            android:text="@string/songs" />
+            <TextView
+                style="@style/Segment"
+                android:text="@string/artists" />
 
-        <TextView
-            style="@style/Segment"
-            android:text="@string/genres" />
-    </nl.stouthart.soplay.Choices>
+            <TextView
+                style="@style/Segment"
+                android:text="@string/songs" />
+
+            <TextView
+                style="@style/Segment"
+                android:text="@string/genres" />
+
+            <TextView
+                style="@style/Segment"
+                android:text="@string/playlists" />
+        </nl.stouthart.soplay.Choices>
+    </HorizontalScrollView>
 
     <View
         android:layout_width="match_parent"

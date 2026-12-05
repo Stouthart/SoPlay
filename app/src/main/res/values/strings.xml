@@ -8,6 +8,8 @@
     <string name="artists">Artists</string>
     <string name="songs">Songs</string>
     <string name="genres">Genres</string>
+    <string name="playlists">Playlists</string>
+    <string name="no_playlists">No playlists in %1$s</string>
     <string name="unknown">Unknown</string> <!-- An artist or a genre a file doesn't tell. -->
     <string name="various_artists">Various artists</string>
     <plurals name="album_count">
@@ -77,6 +79,16 @@
     <string name="resync_delay">Resync delay</string>
     <string name="ms">%1$d ms</string>
     <string name="media_controls">Media controls</string> <!-- Android's name for its player. -->
+    <string name="quick_skip">Quick skip</string> <!-- The Sonos app's words for it. -->
+    <string name="seconds">%1$d s</string>
+    <plurals name="seconds_back"> <!-- Quick skip's buttons, for TalkBack. -->
+        <item quantity="one">%1$d second back</item>
+        <item quantity="other">%1$d seconds back</item>
+    </plurals>
+    <plurals name="seconds_on">
+        <item quantity="one">%1$d second on</item>
+        <item quantity="other">%1$d seconds on</item>
+    </plurals>
     <string name="appearance">Appearance</string>
     <string name="system">System</string> <!-- Follows the device. -->
     <string name="light">Light</string>

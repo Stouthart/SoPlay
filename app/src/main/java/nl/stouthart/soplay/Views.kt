@@ -14,6 +14,7 @@ import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import kotlin.math.roundToInt
 
 /** Shown, or gone and taking no room. */
 var View.shown: Boolean
@@ -152,5 +153,32 @@ class Fit(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs)
         val room = MeasureSpec.getSize(heightSpec) - measuredHeight
         cover.height = minOf(wide, maxOf(room, (LEAST_COVER_DP * resources.displayMetrics.density).toInt()))
         super.onMeasure(widthSpec, heightSpec)
+    }
+}
+
+/** What Now Playing's seven controls draw side by side, with Quick skip's two, in dp. */
+private const val SEVEN_DP = 196
+
+/**
+ * Now Playing's controls. With Quick skip's two there are seven: 32dp between them by what is drawn, as without those,
+ * or what the row has room for, as on a phone; the boxes at its ends may then reach past it, by what they leave
+ * undrawn. Set as the row is measured, so that its first frame has it.
+ */
+class Transport(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        if (findViewById<View>(R.id.skip_back).shown) space(MeasureSpec.getSize(widthSpec))
+        super.onMeasure(widthSpec, heightSpec)
+    }
+
+    private fun space(width: Int) {
+        val dp = resources.displayMetrics.density
+        val gap = minOf(32f, (width / dp - SEVEN_DP) / 6)
+        for (i in 1 until childCount) {
+            val place = getChildAt(i).layoutParams as MarginLayoutParams
+            // Less what a flat glyph's box leaves undrawn at a side: 13dp, and 12 for Repeat's, the last
+            val undrawn = if (i == childCount - 1) 12 else 13
+            place.marginStart = ((gap - undrawn) * dp).roundToInt()
+            place.resolveLayoutDirection(layoutDirection) // Without it the margin counts from a later layout on
+        }
     }
 }

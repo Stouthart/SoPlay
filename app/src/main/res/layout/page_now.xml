@@ -107,8 +107,9 @@
                 </LinearLayout>
 
                 <!-- Shuffle, Previous, Play, Next, Repeat: 32dp between them by what is drawn, a circle's edge or
-                     a glyph's (Shuffle's 13dp inside its 40dp, Repeat's 12dp); Play alone larger, 56dp. -->
-                <LinearLayout
+                     a glyph's (Shuffle's 13dp inside its 40dp, Repeat's 12dp); Play alone larger, 56dp. With Quick
+                     skip its two buttons stand beside Play, and the row sets what is between all seven (Transport). -->
+                <nl.stouthart.soplay.Transport
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
@@ -128,6 +129,21 @@
                         android:contentDescription="@string/previous"
                         android:src="@drawable/ic_previous" />
 
+                    <!-- Quick skip's buttons, there while it is on: the replay arrow, mirrored for on, with the step in
+                         its circle. -->
+                    <FrameLayout
+                        android:id="@+id/skip_back"
+                        style="@style/Skip">
+
+                        <ImageView
+                            style="@style/SkipArrow"
+                            android:contentDescription="@null" />
+
+                        <TextView
+                            android:id="@+id/skip_back_s"
+                            style="@style/SkipStep" />
+                    </FrameLayout>
+
                     <ImageView
                         android:id="@+id/play"
                         android:layout_width="56dp"
@@ -138,6 +154,20 @@
                         android:focusable="true"
                         android:padding="14dp"
                         android:src="@drawable/ic_play" />
+
+                    <FrameLayout
+                        android:id="@+id/skip_on"
+                        style="@style/Skip">
+
+                        <ImageView
+                            style="@style/SkipArrow"
+                            android:contentDescription="@null"
+                            android:scaleX="-1" />
+
+                        <TextView
+                            android:id="@+id/skip_on_s"
+                            style="@style/SkipStep" />
+                    </FrameLayout>
 
                     <ImageView
                         android:id="@+id/next"
@@ -152,7 +182,7 @@
                         android:layout_marginStart="20dp"
                         android:contentDescription="@string/repeat"
                         android:src="@drawable/ic_repeat" />
-                </LinearLayout>
+                </nl.stouthart.soplay.Transport>
             </nl.stouthart.soplay.Fit>
         </nl.stouthart.soplay.Capped>
     </nl.stouthart.soplay.Behind>

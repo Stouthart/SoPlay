@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.SoPlay" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
@@ -14,6 +14,10 @@
         <!-- Android 14 only: from 15 the screen runs behind the bars, and Android ignores these. -->
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
+        <!-- A long list's handle, to drag through it by: Android's own, in the app's colors. -->
+        <item name="android:fastScrollStyle">@android:style/Widget.Material.FastScroll</item>
+        <item name="android:fastScrollThumbDrawable">@drawable/fast_thumb</item>
+        <item name="android:fastScrollTrackDrawable">@android:color/transparent</item>
     </style>
 
     <style name="Card">
@@ -81,6 +85,39 @@
         <item name="android:background">@drawable/flat</item>
     </style>
 
+    <!-- A Quick skip button, flat as Shuffle and Repeat: its arrow, and the step over it, in the arrow's circle. -->
+    <style name="Skip">
+        <item name="android:layout_width">40dp</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:background">@drawable/flat</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:visibility">gone</item>
+    </style>
+
+    <style name="SkipArrow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:padding">9dp</item>
+        <item name="android:src">@drawable/ic_replay</item>
+    </style>
+
+    <!-- Two digits within the 22dp arrow's circle, whose centre is 1dp below the button's. In dp: it stays in it. -->
+    <style name="SkipStep">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:gravity">center</item>
+        <item name="android:importantForAccessibility">no</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:paddingTop">2dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textFontWeight">600</item>
+        <item name="android:textSize" tools:ignore="SpUsage">7dp</item>
+    </style>
+
     <!-- A row's name, in a list and in the mini player: one line, in a line's room of 22sp. -->
     <style name="RowTitle">
         <item name="android:layout_width">match_parent</item>
@@ -117,7 +154,8 @@
         <item name="android:dividerHeight">1dp</item>
         <item name="android:listSelector">@android:color/transparent</item>
         <item name="android:paddingBottom">16dp</item>
-        <item name="android:scrollbarStyle">outsideOverlay</item>
+        <item name="android:fastScrollEnabled">true</item>
+        <item name="android:scrollbarStyle">insideOverlay</item> <!-- The handle stays clear of the head and foot -->
     </style>
 
     <!-- Albums as tiles, 150dp wide or what fills the row, a gap (16dp) between them and around them. -->
@@ -132,7 +170,8 @@
         <item name="android:paddingBottom">16dp</item>
         <item name="android:paddingLeft">16dp</item>
         <item name="android:paddingRight">16dp</item>
-        <item name="android:scrollbarStyle">outsideOverlay</item>
+        <item name="android:fastScrollEnabled">true</item>
+        <item name="android:scrollbarStyle">insideOverlay</item>
         <item name="android:stretchMode">columnWidth</item>
         <item name="android:verticalSpacing">16dp</item>
     </style>

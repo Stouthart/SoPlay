@@ -1,0 +1,21 @@
+<!-- A long list's handle: a grey bar at the list's edge, in the accent while a finger holds it. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <inset android:insetLeft="4dp" android:insetRight="2dp">
+            <shape android:shape="rectangle">
+                <size android:width="6dp" android:height="52dp" />
+                <corners android:radius="3dp" />
+                <solid android:color="@color/accent" />
+            </shape>
+        </inset>
+    </item>
+    <item>
+        <inset android:insetLeft="4dp" android:insetRight="2dp">
+            <shape android:shape="rectangle">
+                <size android:width="6dp" android:height="52dp" />
+                <corners android:radius="3dp" />
+                <solid android:color="@color/text2" />
+            </shape>
+        </inset>
+    </item>
+</selector>

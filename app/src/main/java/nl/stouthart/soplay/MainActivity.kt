@@ -109,6 +109,7 @@ class MainActivity : Activity() {
         super.onStart()
         app.listener = refresh
         app.read() // What Android's index has by now
+        app.closed = false // A room that a swipe away shut is up again
         app.sync() // The room, if it is on, from the first time the screen shows; and this screen
         main.post(ticker)
     }
@@ -125,7 +126,7 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
-    /** The page a saved key names; null for one whose album, artist or genre the library hasn't got. */
+    /** The page a saved key names; null for one whose album, artist, genre or playlist the library hasn't got. */
     private fun page(key: String): Page? {
         val library = app.library
         val name = key.substringAfter(':')
@@ -134,8 +135,9 @@ class MainActivity : Activity() {
             "now" -> NowPage(this)
             "queue" -> QueuedPage(this)
             "album" -> library?.albums?.firstOrNull { it.id.toString() == name }?.let { AlbumPage(this, it) }
-            "artist" -> library?.artists?.firstOrNull { it.name == name }?.let { AlbumsPage(this, "artist", it) }
-            "genre" -> library?.genres?.firstOrNull { it.name == name }?.let { AlbumsPage(this, "genre", it) }
+            "artist" -> library?.artists?.firstOrNull { it.name == name }?.let { AlbumsPage(this, it) }
+            "genre" -> library?.genres?.firstOrNull { it.name == name }?.let { GenrePage(this, it) }
+            "playlist" -> library?.playlists?.firstOrNull { it.path == name }?.let { PlaylistPage(this, it) }
             else -> null
         }
     }

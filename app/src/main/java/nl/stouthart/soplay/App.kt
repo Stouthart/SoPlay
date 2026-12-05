@@ -73,8 +73,15 @@ class App : Application() {
         presence = Presence(this, player)
     }
 
-    /** The service is wanted: the room is on, or a track is loaded. */
-    val wanted get() = Room.get(this) || player.state != PlayState.STOPPED
+    /** Swiped away from the recent apps, and the screen hasn't shown since: the room is shut. */
+    @Volatile
+    var closed = false
+
+    /** The room is to be up: its setting is on, and the app isn't swiped away. */
+    val roomUp get() = Room.get(this) && !closed
+
+    /** The service is wanted: the room is up, or a track is loaded. */
+    val wanted get() = roomUp || player.state != PlayState.STOPPED
 
     /**
      * After a change of what plays or of the room setting, on the main thread: Android is told, the service starts or

@@ -1,8 +1,17 @@
-<!-- 1.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.2 - December 2026
+
+- **A genre opens its tracks:** a list as under Songs, each with its cover, where a tap plays that track with the genre's tracks in the queue's place. The list of genres counts tracks.
+- **Playlists:** a fifth choice in the library lists the playlist files in the music folder (M3U, PLS, WPL and XSPF), and each opens to its tracks in the file's order. Where a screen has no room for the five choices, their row scrolls sideways.
+- **Quick skip:** a setting (Off, 5, 10, 15 or 30 seconds) that puts two skip buttons beside Play on Now Playing.
+- **Long tracks go on where you left them:** a track of 15 minutes or longer, as a podcast's episode, keeps its own place, also after other tracks have played.
+- **A handle for long lists:** drag it to go through a long list or the album tiles at once.
+- **Swiped away, it is closed:** swiping SoPlay away from the recent apps stops what plays or is paused, keeps its place, and shuts the Sonos room until the app is opened again, with the setting left as it was. Home and Back leave the music and the room going.
 
 ## 1.1 - December 2026
 
@@ -10,14 +19,14 @@ Highlights per version, newest first.
 - **Rescan** in Settings has Android look through the Music folder again, for music that came in a way Android didn't notice. An album or a list that is open shows what the new read has of it, and closes when its music is gone.
 - **Albums and genres in one piece:** files of one album that are in different folders are one album when its title and artist are the same, and a genre written as "Podcast" in one file and "podcast" in another is one genre.
 - **A seek in an MP3 file lands where it was asked,** and so does a resume: Android's parser hands on its samples with the times of where it read before the seek, and SoPlay sets them right. In a file of one bit rate a seek goes by that rate, exact to a frame.
-- **The lines under the track:** a format that isn't lossless shows its bit rate in place of a depth, as `MP3 320 kb/s 44.1 kHz`. The output's rate is green at the track's own rate and orange at another, with the name Android has for the output in grey after it.
+- **The lines under the track:** a format that isn't lossless shows its bit rate in place of a depth, as `MP3 320 kb/s 44.1 kHz`. The output's rate is green at the track's own rate and orange at another, with the name Android has for the output in gray after it.
 - **The room keeps to the Music folder:** of the device's own files, a controller gets the covers of those in the Music folder alone, and can hand the room no other to play.
 - **The text is Roboto on every device,** also where a device's theme has a font of its own.
 - **A library that can't be read says so,** with a button to try again. A seek while a track is paused is kept, and a fetch from a server that fails ends that track, not the app.
 
 ## 1.0 - December 2026
 
-The first version. SoPlay starts from SoLite 1.4, whose player and Sonos room it has, and adds the device's own music.
+The first version: a player for the device's own music that can also be a Sonos room.
 
 - **A library of the device's own music:** one folder, chosen in Settings, by album, artist, song and genre, with covers.
 - **A file on the device plays as a track from a server does:** past the mixer where the device has a direct output, at the track's own rate, its samples unchanged, without a gap between tracks of one format.

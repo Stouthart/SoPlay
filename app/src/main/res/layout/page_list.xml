@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A list by itself, as the queue: its rows one card, which scrolls under the page's head. -->
+<!-- A list by itself, as the queue and a genre's or a playlist's tracks: its rows one card, which scrolls under the
+     page's head. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">

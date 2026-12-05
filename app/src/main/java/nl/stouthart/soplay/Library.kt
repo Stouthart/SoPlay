@@ -1,5 +1,6 @@
 package nl.stouthart.soplay
 
+import android.content.ContentUris
 import android.content.Context
 import android.os.Build
 import android.os.storage.StorageManager
@@ -15,6 +16,10 @@ import java.util.TreeMap
 
 /** The files of a folder and the folders in it, in Android's index: its volume and what its path is like ([Folder]). */
 private const val IN_FOLDER = "${Media.VOLUME_NAME} = ? AND ${Media.RELATIVE_PATH} LIKE ? ESCAPE '\\'"
+
+/** Where a file is on the device: to match what a playlist lists, nothing is opened by it. */
+@Suppress("DEPRECATION")
+private const val AT = MediaStore.MediaColumns.DATA
 
 /** The address of the library's track [id]: its number in Android's index of the device's music. */
 fun trackUri(id: Long) = "content://media/external/audio/media/$id"
@@ -89,11 +94,23 @@ class Album(val id: Long, val title: String, val artist: String, val year: Int, 
     fun same(other: Album) = id == other.id && title == other.title && artist == other.artist && year == other.year && tracks == other.tracks
 }
 
-/** An artist or a genre, and its albums. */
-class Group(val name: String, val albums: List<Album>) {
+/** An artist and their albums. */
+class Artist(val name: String, val albums: List<Album>) {
     /** Whether [other], read at another time, has this one's albums, each as it is ([Album.same]). */
-    fun same(other: Group) =
+    fun same(other: Artist) =
         name == other.name && albums.size == other.albums.size && albums.indices.all { albums[it].same(other.albums[it]) }
+}
+
+/** A genre and its tracks, by title as all songs are. */
+class Genre(val name: String, val tracks: List<Track>) {
+    /** Whether [other], read at another time, has this one's tracks, each as it was. */
+    fun same(other: Genre) = name == other.name && tracks == other.tracks
+}
+
+/** A playlist file at [path]: the library's tracks it lists, in its order. */
+class Playlist(val path: String, val name: String, val tracks: List<Track>) {
+    /** Whether [other], read at another time, is this file with these tracks, each as it was. */
+    fun same(other: Playlist) = path == other.path && tracks == other.tracks
 }
 
 /** The list in groups of those whose [name] is the same in [order], as names that differ in case alone are. */
@@ -160,15 +177,18 @@ object MusicFolder {
 }
 
 /**
- * The music in [folder], by album, artist, song and genre. Android's own index of the device's music tells what there is
- * and what the tags say, so nothing is scanned here, and a file added shows once Android has seen it.
+ * The music in [folder], by album, artist, song and genre, and the playlist files there. Android's own index of the
+ * device's music tells what there is and what the tags say, so nothing is scanned here, and a file added shows once
+ * Android has seen it. A playlist's file is read here: Android's own list of its tracks is made when that file is read,
+ * and need not have what arrived after.
  */
 class Library(
     val folder: Folder,
     val albums: List<Album>,
-    val artists: List<Group>,
+    val artists: List<Artist>,
     val songs: List<Track>,
-    val genres: List<Group>,
+    val genres: List<Genre>,
+    val playlists: List<Playlist>,
 ) {
     val tracks get() = songs.size
 
@@ -179,9 +199,11 @@ class Library(
          *
          * Android's index keeps an album apart for each folder its files are in, where they name no artist for it:
          * here the albums of one title and one artist are one album. A genre's name written in more than one way,
-         * as "Podcast" and "podcast", is one genre, under the first of those names.
+         * as "Podcast" and "podcast", is one genre, under the first of those names. [playlists] go by name.
          */
-        fun of(folder: Folder, tracks: List<Track>, order: Comparator<String>, various: String): Library {
+        fun of(
+            folder: Folder, tracks: List<Track>, order: Comparator<String>, various: String, playlists: List<Playlist> = emptyList(),
+        ): Library {
             fun album(id: Long, of: List<Track>): Album {
                 val sorted = of.sortedWith(compareBy<Track> { it.disc }.thenBy { it.number }.thenBy(order) { it.title })
                 val artist = sorted.firstOrNull { it.albumArtist.isNotBlank() }?.albumArtist
@@ -193,14 +215,12 @@ class Library(
                 .map { parts -> parts.singleOrNull() ?: album(parts.minOf { it.id }, parts.flatMap { it.tracks }) }
                 .sortedWith(compareBy<Album, String>(order) { it.title }.thenBy(order) { it.artist })
             val byYear = compareBy<Album> { it.year }.thenBy(order) { it.title }
-            val artists = albums.groupBy { it.artist }.map { (name, of) -> Group(name, of.sortedWith(byYear)) }
-                .sortedWith(compareBy(order) { it.name })
-            val genres = albums.flatMap { a -> a.tracks.map { it.genre }.distinct().map { it to a } }
-                .same(order) { it.first }
-                .map { named -> Group(named.minOf { it.first }, named.map { it.second }.distinct()) }
+            val artists = albums.groupBy { it.artist }.map { (name, of) -> Artist(name, of.sortedWith(byYear)) }
                 .sortedWith(compareBy(order) { it.name })
             val songs = tracks.sortedWith(compareBy<Track, String>(order) { it.title }.thenBy(order) { it.artist }.thenBy(order) { it.album })
-            return Library(folder, albums, artists, songs, genres)
+            val genres = songs.same(order) { it.genre }.map { of -> Genre(of.minOf { it.genre }, of) } // In [order], as its map is
+            val named = playlists.sortedWith(compareBy<Playlist, String>(order) { it.name }.thenBy { it.path })
+            return Library(folder, albums, artists, songs, genres, named)
         }
 
         /**
@@ -217,9 +237,11 @@ class Library(
             }
             val columns = arrayOf(
                 Media._ID, Media.TITLE, Media.ARTIST, Media.ALBUM, Media.ALBUM_ID, Media.ALBUM_ARTIST, Media.GENRE,
-                Media.DURATION, Media.TRACK, Media.YEAR, Media.MIME_TYPE, Media.BITRATE,
+                Media.DURATION, Media.TRACK, Media.YEAR, Media.MIME_TYPE, Media.BITRATE, AT,
             ) + quality
             val tracks = ArrayList<Track>()
+            val files = ArrayList<Pair<String, Track>>()
+            val playlists: List<Playlist>
             try {
                 val found = context.contentResolver.query(
                     Media.getContentUri(MediaStore.VOLUME_EXTERNAL), columns, IN_FOLDER, arrayOf(folder.indexed, folder.like), null,
@@ -233,21 +255,54 @@ class Library(
                     fun text(i: Int) = c.getString(i)?.takeIf { it.isNotBlank() && it != MediaStore.UNKNOWN_STRING }
                     while (c.moveToNext()) {
                         val place = c.getInt(8) // The disc in its thousands: 2003 is the second disc's third
-                        tracks.add(
-                            Track(
-                                c.getLong(0), text(1).orEmpty(), text(2) ?: unknown, text(3).orEmpty(), c.getLong(4), text(5).orEmpty(),
-                                text(6) ?: unknown, c.getLong(7), place / 1000, place % 1000, c.getInt(9), text(10).orEmpty(),
-                                if (quality.isEmpty()) 0 else c.getInt(12), if (quality.isEmpty()) 0 else c.getInt(13), c.getInt(11),
-                            ),
+                        val track = Track(
+                            c.getLong(0), text(1).orEmpty(), text(2) ?: unknown, text(3).orEmpty(), c.getLong(4), text(5).orEmpty(),
+                            text(6) ?: unknown, c.getLong(7), place / 1000, place % 1000, c.getInt(9), text(10).orEmpty(),
+                            if (quality.isEmpty()) 0 else c.getInt(13), if (quality.isEmpty()) 0 else c.getInt(14), c.getInt(11),
                         )
+                        tracks.add(track)
+                        c.getString(12)?.let { files.add(it to track) }
                     }
+                }
+                playlists = playlists(context, folder, TrackFiles(files)) ?: run {
+                    Log.w(TAG, "playlists: no answer")
+                    return null
                 }
             } catch (e: RuntimeException) { // Access taken back meanwhile, or a volume that went
                 Log.w(TAG, "library", e)
                 return null
             }
             val order = Collator.getInstance().apply { strength = Collator.PRIMARY } // Without case and accents
-            return of(folder, tracks, { a, b -> order.compare(a, b) }, various)
+            return of(folder, tracks, { a, b -> order.compare(a, b) }, various, playlists)
+        }
+
+        /**
+         * The playlist files of [folder] and the folders in it, each with the tracks of [files] it lists. One that
+         * lists none of them is left out, as is one that can't be read. Null where Android's index doesn't answer.
+         */
+        private fun playlists(context: Context, folder: Folder, files: TrackFiles): List<Playlist>? {
+            val all = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            val found = context.contentResolver.query(
+                all, arrayOf(MediaStore.Files.FileColumns._ID, AT),
+                "$IN_FOLDER AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_PLAYLIST}",
+                arrayOf(folder.indexed, folder.like), null,
+            ) ?: return null
+            return found.use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        val path = c.getString(1) ?: continue
+                        val file = path.substringAfterLast('/')
+                        val tracks = try {
+                            context.contentResolver.openInputStream(ContentUris.withAppendedId(all, c.getLong(0)))
+                                ?.use { files.listed(entries(file, it), path.substringBeforeLast('/')) }
+                        } catch (e: Exception) { // Gone meanwhile, or not what its name says
+                            Log.w(TAG, "playlist $file", e)
+                            null
+                        }
+                        if (!tracks.isNullOrEmpty()) add(Playlist(path, file.substringBeforeLast('.'), tracks))
+                    }
+                }
+            }
         }
     }
 }

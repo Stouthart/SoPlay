@@ -196,6 +196,29 @@
                             android:text="@string/on" />
                     </nl.stouthart.soplay.Choices>
 
+                        <!-- Quick skip: Now Playing's two skip buttons, off or how far they go; 28dp, as between settings. -->
+                        <TextView
+                            style="@style/Label"
+                            android:layout_marginTop="28dp"
+                            android:text="@string/quick_skip" />
+
+                        <nl.stouthart.soplay.Choices
+                        android:id="@+id/quick_skip"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp">
+
+                        <TextView style="@style/Segment" />
+
+                        <TextView style="@style/Segment" />
+
+                        <TextView style="@style/Segment" />
+
+                        <TextView style="@style/Segment" />
+
+                        <TextView style="@style/Segment" />
+                    </nl.stouthart.soplay.Choices>
+
                         <TextView
                             style="@style/Label"
                             android:layout_marginTop="28dp"

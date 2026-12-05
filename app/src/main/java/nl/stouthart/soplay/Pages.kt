@@ -40,9 +40,6 @@ fun Player.title() = didl(meta, "dc:title") ?: uri
 
 fun Player.by() = by(meta)
 
-/** The track's length: as the player found it while the track is loaded, else as its description says; 0 for none. */
-fun Player.lengthMs() = durationMs.takeIf { it > 0 } ?: didlDuration(meta)
-
 /** A button that can be tapped, or one that is dimmed and can't: as Next at the queue's end. */
 fun View.able(on: Boolean) {
     isEnabled = on
@@ -232,23 +229,45 @@ private fun GridView.fill(a: MainActivity, albums: List<Album>, under: (Album) -
     setOnItemClickListener { _, _, i, _ -> a.open(AlbumPage(a, albums[i])) }
 }
 
+/**
+ * [tracks] as a list, as all songs, a genre's and a playlist's: each with its own file's cover, the one that plays with
+ * its name in green. A tap plays that one, with the list in the queue's place.
+ */
+private fun ListView.fill(a: MainActivity, tracks: List<Track>): Rows {
+    val rows = Rows(a, { tracks.size }) { i, row ->
+        val t = tracks[i]
+        row.art.shown = true
+        a.app.covers.show(row.art, t.id)
+        val by = listOf(t.artist, t.album).filter { it.isNotEmpty() }.joinToString(" · ")
+        row.text(t.title, by, time(t.durationMs), playing = t.uri == a.player.uri)
+    }
+    adapter = rows
+    setOnItemClickListener { _, _, i, _ ->
+        // The queue takes so many: of more tracks than that, those from this one on
+        val from = if (tracks.size <= Queue.MAX_KEPT) 0 else i
+        a.player.playList(tracks.subList(from, minOf(tracks.size, from + Queue.MAX_KEPT)), i - from + 1)
+    }
+    return rows
+}
+
 private fun Album.year() = if (year > 0) year.toString() else ""
 
 /**
- * The library, the first page: all albums as tiles, or the artists, the songs or the genres as a list, by the choice
- * above them, kept as it was left. A tap on a song plays it, with all songs in the queue's place. In its place while
- * there is nothing to show: why, and the button that mends it.
+ * The library, the first page: all albums as tiles, or the artists, the songs, the genres or the playlists as a list, by
+ * the choice above them, kept as it was left. A tap on a song plays it, with all songs in the queue's place ([fill]). In
+ * its place while there is nothing to show: why, and the button that mends it.
  */
 class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
     private val prefs = a.getSharedPreferences("library", Context.MODE_PRIVATE)
     private val kinds: Choices = find(R.id.kind)
+    private val bar = kinds.parent as View // The choices' row, which scrolls sideways where it must
     private val tiles: GridView = find(R.id.tiles)
     private val rows: ListView = find(R.id.rows)
     private val list = rows.parent as View
     private val empty: View = find(R.id.empty)
     private val emptyText: TextView = find(R.id.empty_text)
     private val emptyAction: TextView = find(R.id.empty_action)
-    private var kind = prefs.getInt("kind", 0).coerceIn(0, 3) // 0 albums, 1 artists, 2 songs, 3 genres
+    private var kind = prefs.getInt("kind", 0).coerceIn(0, 4) // 0 albums, 1 artists, 2 songs, 3 genres, 4 playlists
     private var filled: Library? = null // The library the lists show
     private var songs: Rows? = null // The songs' list, while it shows
     private var playing = "" // The track that has its name in green there
@@ -270,7 +289,7 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
         kinds.choose(kind)
     }
 
-    /** The list that shows: what an album, an artist or a genre opened from it is under. */
+    /** The list that shows: what an album, an artist, a genre or a playlist opened from it is under. */
     override val name: CharSequence get() = (kinds.getChildAt(kind) as TextView).text
 
     override fun show() {
@@ -293,7 +312,7 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
         filled = null
         songs = null
         empty.shown = true
-        kinds.shown = false
+        bar.shown = false
         tiles.shown = false
         list.shown = false
         emptyText.text = why
@@ -312,60 +331,101 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
         }
         filled = library
         songs = null
-        empty.shown = false
-        kinds.shown = true
+        val none = kind == 4 && library.playlists.isEmpty()
+        empty.shown = none
+        bar.shown = true
         tiles.shown = kind == 0
-        list.shown = kind != 0
+        list.shown = kind != 0 && !none
+        if (none) { // Said in the list's place, with the choices left to go back by
+            emptyText.text = a.getString(R.string.no_playlists, library.folder.name)
+            emptyAction.shown = false
+            return
+        }
         if (kind == 0) {
             tiles.fill(a, library.albums) { it.artist }
             return
         }
         if (kind == 2) {
-            val all = library.songs
             playing = a.player.uri
-            rows.adapter = Rows(a, { all.size }) { i, row ->
-                val t = all[i]
-                row.art.shown = true
-                a.app.covers.show(row.art, t.id)
-                val by = listOf(t.artist, t.album).filter { it.isNotEmpty() }.joinToString(" · ")
-                row.text(t.title, by, time(t.durationMs), playing = t.uri == playing)
-            }.also { songs = it }
-            rows.setOnItemClickListener { _, _, i, _ ->
-                // The queue takes so many: of more songs than that, those from this one on
-                val from = if (all.size <= Queue.MAX_KEPT) 0 else i
-                a.player.playList(all.subList(from, minOf(all.size, from + Queue.MAX_KEPT)), i - from + 1)
-            }
+            songs = rows.fill(a, library.songs)
             return
         }
-        val groups = if (kind == 1) library.artists else library.genres
-        val glyph = if (kind == 1) R.drawable.glyph_person else R.drawable.glyph_library
-        val what = if (kind == 1) "artist" else "genre"
-        rows.adapter = Rows(a, { groups.size }) { i, row ->
+        // The artists, with how many albums each has, or the genres or the playlists, with how many tracks.
+        val of = kind
+        val names = when (of) {
+            1 -> library.artists.map { it.name to it.albums.size }
+            3 -> library.genres.map { it.name to it.tracks.size }
+            else -> library.playlists.map { it.name to it.tracks.size }
+        }
+        val glyph = when (of) {
+            1 -> R.drawable.glyph_person
+            3 -> R.drawable.glyph_library
+            else -> R.drawable.glyph_playlist
+        }
+        val counted = if (of == 1) R.plurals.album_count else R.plurals.track_count
+        rows.adapter = Rows(a, { names.size }) { i, row ->
             row.art.shown = true
             row.art.tag = null
             row.art.setImageResource(glyph)
-            val n = groups[i].albums.size
-            row.text(groups[i].name, a.resources.getQuantityString(R.plurals.album_count, n, n), "")
+            val (name, n) = names[i]
+            row.text(name, a.resources.getQuantityString(counted, n, n), "")
         }
-        rows.setOnItemClickListener { _, _, i, _ -> a.open(AlbumsPage(a, what, groups[i])) }
+        rows.setOnItemClickListener { _, _, i, _ ->
+            a.open(
+                when (of) {
+                    1 -> AlbumsPage(a, library.artists[i])
+                    3 -> GenrePage(a, library.genres[i])
+                    else -> PlaylistPage(a, library.playlists[i])
+                },
+            )
+        }
     }
 }
 
-/** The albums of one artist, with their years, or of one genre, with their artists. [what]: "artist" or "genre". */
-class AlbumsPage(a: MainActivity, private val what: String, private val group: Group) :
-    Page(a, R.layout.page_albums, "$what:${group.name}") {
-    override val name: CharSequence = group.name
+/** The albums of one artist, with their years. */
+class AlbumsPage(a: MainActivity, private val artist: Artist) : Page(a, R.layout.page_albums, "artist:${artist.name}") {
+    override val name: CharSequence = artist.name
 
-    override fun current(library: Library) =
-        (if (what == "artist") library.artists else library.genres).firstOrNull { it.name == group.name }?.same(group) == true
+    override fun current(library: Library) = library.artists.firstOrNull { it.name == artist.name }?.same(artist) == true
 
     init {
-        head(group.name, trail = true)
+        head(artist.name, trail = true)
         action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
         val tiles: GridView = find(R.id.tiles)
-        tiles.fill(a, group.albums) { if (what == "artist") it.year() else it.artist }
+        tiles.fill(a, artist.albums) { it.year() }
         scrolls(tiles)
     }
+}
+
+/** A genre's or a playlist's tracks, a list as all songs are ([fill]). */
+abstract class TracksPage(a: MainActivity, key: String, title: String, tracks: List<Track>) : Page(a, R.layout.page_list, key) {
+    private val rows: Rows
+    private var playing = a.player.uri // The track that has its name in green
+
+    init {
+        head(title, trail = true)
+        action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
+        val list: ListView = find(R.id.rows)
+        scrolls(list)
+        rows = list.fill(a, tracks)
+    }
+
+    override fun show() {
+        if (a.player.uri == playing) return
+        playing = a.player.uri
+        rows.notifyDataSetChanged()
+    }
+}
+
+/** A genre's tracks, by title. */
+class GenrePage(a: MainActivity, private val genre: Genre) : TracksPage(a, "genre:${genre.name}", genre.name, genre.tracks) {
+    override fun current(library: Library) = library.genres.firstOrNull { it.name == genre.name }?.same(genre) == true
+}
+
+/** A playlist's tracks, in its file's order. */
+class PlaylistPage(a: MainActivity, private val playlist: Playlist) :
+    TracksPage(a, "playlist:${playlist.path}", playlist.name, playlist.tracks) {
+    override fun current(library: Library) = library.playlists.firstOrNull { it.path == playlist.path }?.same(playlist) == true
 }
 
 /**
@@ -437,6 +497,9 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
     private val play: ImageView = find(R.id.play)
     private val next: ImageView = find(R.id.next)
     private val repeat: ImageView = find(R.id.repeat)
+    private val skipBack: View = find(R.id.skip_back)
+    private val skipOn: View = find(R.id.skip_on)
+    private val step = QuickSkip.get(a) // Quick skip's seconds; 0 without its buttons
     private var held = false // The time bar's knob is under a finger: it stays where that puts it
 
     override val docked get() = false
@@ -449,6 +512,10 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         play.setOnClickListener { a.toggle() }
         previous.setOnClickListener { a.step(-1) }
         next.setOnClickListener { a.step(1) }
+        if (step > 0) {
+            quick(skipBack, R.id.skip_back_s, R.plurals.seconds_back, -step)
+            quick(skipOn, R.id.skip_on_s, R.plurals.seconds_on, step)
+        }
         // In their turn, as every command: each reads how it stands and sets what follows from that.
         shuffle.setOnClickListener { p.soon { p.mode = playMode(!p.shuffle, p.repeat) } }
         repeat.setOnClickListener {
@@ -482,6 +549,16 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         })
     }
 
+    /** One of Quick skip's buttons: [seconds] on from where the track is, or back when negative. */
+    private fun quick(button: View, number: Int, name: Int, seconds: Int) {
+        button.shown = true
+        button.contentDescription = a.resources.getQuantityString(name, step, step)
+        find<TextView>(number).text = String.format(Locale.ROOT, "%d", step) // Plain digits in any language
+        // Back stops at the start, on at the end, which goes on to the next track. Taps in quick succession add up,
+        // each from where the last left it.
+        button.setOnClickListener { a.player.quickSkip(seconds) }
+    }
+
     override fun show() {
         val p = a.player
         if (p.uri.isEmpty()) { // Nothing left to show, as with the queue cleared from a controller
@@ -509,6 +586,8 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         format(p)
         output(p)
         val ms = p.lengthMs()
+        skipBack.able(ms > 0) // Nothing to skip in, as with a stream
+        skipOn.able(ms > 0)
         seek.shown = ms > 0
         times.shown = ms > 0
         if (ms > 0) {
@@ -662,6 +741,7 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
         readAhead()
         resyncDelay()
         mediaControls()
+        quickSkip()
         appearance()
     }
 
@@ -744,6 +824,21 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             a.app.service?.update()
         }
         row.choose(if (MediaControls.get(a)) 1 else 0)
+    }
+
+    /** Off, or how far Now Playing's two skip buttons go: from its next opening on. */
+    private fun quickSkip() {
+        val row: Choices = find(R.id.quick_skip)
+        for ((i, s) in QuickSkip.CHOICES.withIndex()) {
+            val v = row.getChildAt(i) as TextView
+            v.text = if (s == 0) a.getString(R.string.off) else a.getString(R.string.seconds, s)
+            v.setOnClickListener {
+                if (i == row.chosen) return@setOnClickListener
+                QuickSkip.set(a, s)
+                row.choose(i, slide = true)
+            }
+        }
+        row.choose(QuickSkip.CHOICES.indexOf(QuickSkip.get(a)))
     }
 
     /** System, Light, Dark: Android recreates the screen in the new mode, on this page. */
