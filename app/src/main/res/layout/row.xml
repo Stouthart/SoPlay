@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A row of a list: a 48dp picture, 9dp from the card's sides and 8dp from the row's edges, the name with a line
-     under it, and a time at the end, a gap (16dp) from the card's side; each there only where the list has it. -->
+<!-- A row of a list: a 48dp picture, 9dp from the card's sides and 8dp from the row's edges, and the name with a line
+     under it, which end a gap (16dp) from the card's side; the picture and the line there only where the list has them.
+     The queue's rows end in a ⊖, whose ring stands that gap from the side. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -24,6 +25,7 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
+        android:layout_marginEnd="7dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -36,10 +38,17 @@
             style="@style/Meta" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/end"
-        style="@style/Meta"
-        android:layout_width="wrap_content"
-        android:layout_marginStart="12dp"
-        android:layout_marginEnd="7dp" />
+    <!-- Takes the track out of the queue; named by the page. Not focusable, so the row's own tap still counts. -->
+    <ImageView
+        android:id="@+id/remove"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_marginEnd="-4dp"
+        android:background="@drawable/flat"
+        android:contentDescription="@null"
+        android:focusable="false"
+        android:padding="9dp"
+        android:src="@drawable/ic_remove"
+        android:tint="@color/text2"
+        android:visibility="gone" />
 </LinearLayout>

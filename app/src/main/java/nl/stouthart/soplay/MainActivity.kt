@@ -3,6 +3,7 @@ package nl.stouthart.soplay
 import android.Manifest.permission.ACCESS_LOCAL_NETWORK
 import android.Manifest.permission.READ_MEDIA_AUDIO
 import android.app.Activity
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
@@ -15,6 +16,7 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.view.View
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ProgressBar
@@ -29,6 +31,8 @@ private const val ASK_MUSIC = 1
 private const val ASK_NETWORK = 2
 private const val PICK_FOLDER = 3
 private const val TICK_MS = 500L // How often the time shown moves on
+private const val ASK_DP = 482 // A question is this wide at most
+private const val ASK_SIDES_DP = 64 // And leaves this much of a narrower screen beside it
 private const val STORAGE = "com.android.externalstorage.documents" // Whose folders the library can be read from
 
 /**
@@ -59,6 +63,7 @@ class MainActivity : Activity() {
 
     private val stack = ArrayList<Page>() // The library, and what was opened over it; the last one shows
     private var made: Library? = null // The library the open pages were last held against
+    private var asking: Dialog? = null // The last question put over a page
     private val main = Handler(Looper.getMainLooper())
     private val refresh = Runnable { show() }
     private val ticker = object : Runnable {
@@ -93,6 +98,7 @@ class MainActivity : Activity() {
         dockPlay.setOnClickListener { toggle() }
         dockPrevious.setOnClickListener { step(-1) }
         dockNext.setOnClickListener { step(1) }
+        skips()
         stack.add(LibraryPage(this))
         // The pages that were open, where Android rebuilds the screen, as for a new Appearance: those the library
         // still has.
@@ -126,6 +132,11 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        asking?.dismiss() // Its window goes with the screen's
+        super.onDestroy()
+    }
+
     /** The page a saved key names; null for one whose album, artist, genre or playlist the library hasn't got. */
     private fun page(key: String): Page? {
         val library = app.library
@@ -146,6 +157,14 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(to: Configuration) {
         super.onConfigurationChanged(to)
         stack.last().above(stack.getOrNull(stack.size - 2)?.name)
+        skips()
+    }
+
+    /** The mini player has Play alone on a phone upright, as Deck's there; Previous and Next beside it from [BOTH_DP]. */
+    private fun skips() {
+        val room = resources.configuration.screenWidthDp >= BOTH_DP
+        dockPrevious.shown = room
+        dockNext.shown = room
     }
 
     /**
@@ -178,6 +197,43 @@ class MainActivity : Activity() {
         if (stack.size < 2 || (page != null && stack.last() !== page)) return
         stack.removeAt(stack.size - 1)
         front()
+    }
+
+    /** To the library: every page over it closes. */
+    fun home() {
+        if (stack.size < 2) return
+        stack.subList(1, stack.size).clear()
+        front()
+    }
+
+    /** The library's list that shows, so the one a page opened from it was reached through (LibraryPage.kind). */
+    val libraryKind get() = (stack.first() as LibraryPage).kind
+
+    /** To the library's list [kind]: every page over it closes. */
+    fun toLibrary(kind: Int) {
+        (stack.first() as LibraryPage).choose(kind)
+        home()
+    }
+
+    /** Asks before the queue is cleared, as Deck and the Sonos app do: what plays from it stops. */
+    fun askClear() {
+        val p = player
+        val d = Dialog(this, R.style.Ask)
+        d.setContentView(R.layout.ask_clear)
+        val ask = getString(R.string.clear_ask)
+        d.findViewById<TextView>(R.id.ask_text).text =
+            if (p.queued && p.state != PlayState.STOPPED) "$ask ${getString(R.string.clear_stops)}" else ask
+        d.findViewById<View>(R.id.ask_close).setOnClickListener { d.dismiss() }
+        d.findViewById<View>(R.id.ask_cancel).setOnClickListener { d.dismiss() }
+        d.findViewById<View>(R.id.ask_ok).setOnClickListener {
+            d.dismiss()
+            p.soon { p.clear() }
+        }
+        val screen = resources.displayMetrics
+        val wide = minOf((ASK_DP * screen.density).toInt(), screen.widthPixels - (ASK_SIDES_DP * screen.density).toInt())
+        d.window?.setLayout(wide, WindowManager.LayoutParams.WRAP_CONTENT)
+        d.show()
+        asking = d
     }
 
     /** Puts the last page opened on the screen. */

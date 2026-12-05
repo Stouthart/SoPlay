@@ -20,6 +20,15 @@
         <item name="android:fastScrollTrackDrawable">@android:color/transparent</item>
     </style>
 
+    <!-- A question over the page, as Deck's: a card in the middle of the screen, the page dimmed around it. -->
+    <style name="Ask" parent="Theme.SoPlay">
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Dialog</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.35</item>
+    </style>
+
     <style name="Card">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
@@ -174,6 +183,21 @@
         <item name="android:scrollbarStyle">insideOverlay</item>
         <item name="android:stretchMode">columnWidth</item>
         <item name="android:verticalSpacing">16dp</item>
+    </style>
+
+    <!-- A text button on the panel's grey, as the head's Clear and a question's Cancel. -->
+    <style name="Pill">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">40dp</item>
+        <item name="android:paddingHorizontal">18dp</item>
+        <item name="android:background">@drawable/pill</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:fontFamily">roboto</item>
+        <item name="android:textFontWeight">500</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">15sp</item>
     </style>
 
     <style name="Button">

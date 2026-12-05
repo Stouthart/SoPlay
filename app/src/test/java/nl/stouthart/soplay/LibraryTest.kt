@@ -24,6 +24,27 @@ class LibraryTest {
     private fun library(vararg tracks: Track) = Library.of(music, tracks.asList(), String.CASE_INSENSITIVE_ORDER, "Various")
 
     @Test
+    fun aRowTellsTheFormatAsDeckDoes() {
+        assertEquals("FLAC 44.1 kHz 16-bit", quality("audio/flac", 44100, 16, 900))
+        assertEquals("WAV 96 kHz 24-bit", quality("audio/x-wav", 96000, 24, 4608))
+        assertEquals("MP3 320 kb/s 44.1 kHz", quality("audio/mpeg", 44100, 16, 320))
+        assertEquals("M4A 256 kb/s 48 kHz", quality("audio/mp4", 48000, 0, 256))
+        assertEquals("MP3 44.1 kHz", quality("audio/mpeg", 44100, 16, 0))
+        assertEquals("FLAC", quality("audio/flac", 0, 0, 0))
+        assertEquals("", quality("*", 0, 0, 0))
+    }
+
+    @Test
+    fun aTrackReadsTheSameInTheQueue() {
+        val t = Track(1, "T", "Miles", "Kind", 3, "", "Jazz", 225_000, 0, 3, 1959, "audio/mpeg", 44100, 0, 320_000)
+        assertEquals("Miles · 3:45 · MP3 320 kb/s 44.1 kHz", detail(t))
+        assertEquals(detail(t), detail(describe(t)))
+        val lossless = t.copy(mime = "audio/flac", rate = 96000, bits = 24, bitrate = 2_304_000)
+        assertEquals("Miles · 3:45 · FLAC 96 kHz 24-bit", detail(describe(lossless)))
+        assertEquals("", detail(""))
+    }
+
+    @Test
     fun aTrackIsDescribedAsAControllerReadsIt() {
         val t = Track(12, "Blue & <Green>", "Miles", "Kind", 3, "", "Jazz", 225_000, 0, 3, 1959, "audio/flac", 96000, 24, 2_304_000)
         val meta = describe(t)

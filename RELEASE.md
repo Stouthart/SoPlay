@@ -1,8 +1,23 @@
-<!-- 1.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.3 - December 2026
+
+- **One head on every page:** SoPlay's icon, a way to the library, then where you are, as `Genres › Jazz` or, on a tablet, `SoPlay › Albums`, with no Back arrow: Android's back goes back. Now Playing, the queue and Settings end on a ✕, and the queue's button stands before Now Playing's.
+- **Clear:** a button in the queue's head that empties the queue, after asking.
+- **The library's choices stay:** an artist's, a genre's, a playlist's and an album's page keep Albums, Artists, Genres, Songs and Playlists under their head, the one you came through marked; a tap goes to that list.
+- **An album's page is its tracks,** in one list, as a genre's and a playlist's are, each with its number before its name; a tap on one plays the album from there.
+- **More on a track's line:** under its name the artist, the length and the format, as `FLAC 44.1 kHz 16-bit` or `MP3 320 kb/s 44.1 kHz`, on an album's page, under Songs, genres and playlists, and in the queue.
+- **One track out of the queue:** the minus in a circle at the end of its line.
+- **Genres before Songs:** the library's choices read Albums, Artists, Genres, Songs and Playlists.
+- **Play all:** a button in the head of an album's, a genre's and a playlist's page, and under Songs, that plays the whole list.
+- **A phone's mini player has Play alone:** held upright it leaves Previous and Next to Now Playing, and the title has their room.
+- **Counted in the head:** after the name, the first page shows how many its list holds, an artist's page how many albums, and an album's, a genre's and a playlist's page and the queue how many tracks.
+- **A tap in the queue starts only the track tapped:** where a controller has changed the queue since the list showed it, the tap does nothing.
+- **A broken track description is read at once:** one a controller sends with tags that never close doesn't hold up SoPlay.
 
 ## 1.2 - December 2026
 

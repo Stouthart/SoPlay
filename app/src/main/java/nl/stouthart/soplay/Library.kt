@@ -87,7 +87,6 @@ internal fun coverTrack(path: String): String? {
 
 /** An album: its tracks in the order they play, by disc and number. [artist] is the album's own, not each track's. */
 class Album(val id: Long, val title: String, val artist: String, val year: Int, val tracks: List<Track>) {
-    val durationMs get() = tracks.sumOf { it.durationMs }
     val discs get() = tracks.last().disc != tracks.first().disc
 
     /** Whether [other], read at another time, is this album as it is: the same tracks, each as it was. */
@@ -282,6 +281,7 @@ class Library(
          */
         private fun playlists(context: Context, folder: Folder, files: TrackFiles): List<Playlist>? {
             val all = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            @Suppress("DEPRECATION") // Deprecated with Android's own playlists; still what marks a playlist file.
             val found = context.contentResolver.query(
                 all, arrayOf(MediaStore.Files.FileColumns._ID, AT),
                 "$IN_FOLDER AND ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ${MediaStore.Files.FileColumns.MEDIA_TYPE_PLAYLIST}",

@@ -129,8 +129,8 @@ fun localTrack(uri: String) = trackId(uri) != null
 fun playable(uri: String): String? = streamUrl(uri) ?: uri.takeIf(::localTrack)
 
 // Plain-text fields, also with attributes such as a cover's dlna:profileID or a title's xml:lang.
-// Possessive repeats keep long attributes from growing the regex's backtracking stack.
-private val DIDL_TEXT = Regex("""<([\w:.-]++)(?:\s(?:[^'">]++|"[^"]*+"|'[^']*+')*+)?>([^<]*+)</\1\s*+>""")
+// Possessive repeats bound the stack; excluding '<' keeps incomplete tags from rescanning the remaining document.
+private val DIDL_TEXT = Regex("""<([\w:.-]++)(?:\s(?:[^'"><]++|"[^"<]*+"|'[^'<]*+')*+)?>([^<]*+)</\1\s*+>""")
 
 /** The text of [tag] in a track's description (DIDL-Lite), as <dc:title>; null when it has none or an empty one. */
 fun didl(meta: String, tag: String): String? {
@@ -138,20 +138,33 @@ fun didl(meta: String, tag: String): String? {
     return unescape(field.groupValues[2]).takeIf { it.isNotBlank() }
 }
 
-private val DIDL_DURATION = Regex("""<res\s[^>]*?\bduration="([^"]*)"""")
+private val DIDL_DURATION = Regex("""<res\s[^<>]*?\bduration="([^"<]*)"""")
 
 /** The track's length as its description says it, "0:03:45" or "0:03:45.000", in ms; 0 where it doesn't. */
 fun didlDuration(meta: String): Long = DIDL_DURATION.find(meta)?.let { millis(it.groupValues[1].substringBefore('.')) } ?: 0
 
-private val DIDL_BITRATE = Regex("""<res\s[^>]*?\bbitrate="(\d{1,9})"""")
+private val DIDL_BITRATE = Regex("""<res\s[^<>]*?\bbitrate="(\d{1,9})"""")
 
 /** The track's bit rate as its description says it, which counts bytes a second, in kbit/s; 0 where it doesn't. */
 fun didlKbps(meta: String): Int = DIDL_BITRATE.find(meta)?.let { (it.groupValues[1].toInt() * 8L + 500) / 1000 }?.toInt() ?: 0
 
+private val DIDL_MIME = Regex("""<res\s[^<>]*?\bprotocolInfo="[^"<:]*:[^"<:]*:([^"<:;]*)""")
+private val DIDL_RATE = Regex("""<res\s[^<>]*?\bsampleFrequency="(\d{1,9})"""")
+private val DIDL_BITS = Regex("""<res\s[^<>]*?\bbitsPerSample="(\d{1,3})"""")
+
+/** The track's type as its description names it, as "audio/flac"; "" where it doesn't. */
+fun didlMime(meta: String): String = DIDL_MIME.find(meta)?.groupValues?.get(1)?.lowercase().orEmpty()
+
+/** The track's sample rate in Hz, and its bit depth, as its description says them; 0 where it doesn't. */
+fun didlRate(meta: String): Int = DIDL_RATE.find(meta)?.groupValues?.get(1)?.toInt() ?: 0
+
+fun didlBits(meta: String): Int = DIDL_BITS.find(meta)?.groupValues?.get(1)?.toInt() ?: 0
+
 /** "FLAC" for audio/flac: the name people know a format by. */
 fun codecName(mime: String) = when (mime) {
     "audio/mpeg" -> "MP3"
-    "audio/mp4a-latm" -> "AAC"
+    "audio/mp4a-latm", "audio/aac-adts" -> "AAC"
+    "audio/mp4" -> "M4A"
     "audio/raw" -> "PCM"
     else -> mime.substringAfter('/').removePrefix("x-").uppercase()
 }

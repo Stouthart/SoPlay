@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- An album: its cover with what it is and Play beside it, then its tracks in one card; all of it scrolls, under
-     the page's head. -->
+<!-- An album's tracks in one card, which scrolls under the page's head. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent">
@@ -24,72 +23,15 @@
                 android:paddingBottom="16dp">
 
                 <LinearLayout
+                    android:id="@+id/tracks"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <ImageView
-                            android:id="@+id/album_art"
-                            android:layout_width="150dp"
-                            android:layout_height="150dp"
-                            android:importantForAccessibility="no"
-                            android:scaleType="centerCrop" />
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_marginStart="16dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/album_title"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:ellipsize="end"
-                                android:fontFamily="roboto"
-                                android:textFontWeight="500"
-                                android:lineHeight="29sp"
-                                android:maxLines="2"
-                                android:textColor="@color/text"
-                                android:textSize="22sp" />
-
-                            <TextView
-                                android:id="@+id/album_artist"
-                                style="@style/Meta"
-                                android:layout_marginTop="2dp" />
-
-                            <TextView
-                                android:id="@+id/album_meta"
-                                style="@style/Meta"
-                                android:layout_marginTop="2dp" />
-
-                            <TextView
-                                android:id="@+id/album_play"
-                                style="@style/Button"
-                                android:layout_marginTop="16dp"
-                                android:text="@string/play" />
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/tracks"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="16dp"
-                        android:background="@drawable/list"
-                        android:clipToOutline="true"
-                        android:divider="@drawable/hairline"
-                        android:orientation="vertical"
-                        android:paddingVertical="1dp"
-                        android:showDividers="middle" />
-                </LinearLayout>
+                    android:background="@drawable/list"
+                    android:clipToOutline="true"
+                    android:divider="@drawable/hairline"
+                    android:orientation="vertical"
+                    android:paddingVertical="1dp"
+                    android:showDividers="middle" />
             </nl.stouthart.soplay.Capped>
         </ScrollView>
     </nl.stouthart.soplay.Behind>

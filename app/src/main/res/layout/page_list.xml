@@ -21,6 +21,20 @@
                 style="@style/List"
                 android:paddingTop="@dimen/under_head" />
         </nl.stouthart.soplay.Capped>
+
+        <!-- The queue's, in the list's place while it has no tracks. -->
+        <TextView
+            android:id="@+id/empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/under_head"
+            android:gravity="center"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="48dp"
+            android:text="@string/empty_queue"
+            android:textColor="@color/text2"
+            android:textSize="15sp"
+            android:visibility="gone" />
     </nl.stouthart.soplay.Behind>
 
     <include layout="@layout/header" />

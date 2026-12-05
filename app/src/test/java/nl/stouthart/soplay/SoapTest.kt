@@ -114,4 +114,16 @@ class SoapTest {
         assertNull(didl("<dc:title xml:lang='en'> </dc:title>", "dc:title"))
         assertEquals("Title", didl("<dc:title note='${"x".repeat(64 * 1024)}'>Title</dc:title>", "dc:title"))
     }
+
+    @Test(timeout = 1_000)
+    fun incompleteTagsDoNotRescanTheRemainingDescription() {
+        val text = "<a ".repeat(40_000)
+        assertNull(didl(text, "dc:title"))
+        val resources = "<res ".repeat(8_000)
+        assertEquals(0L, didlDuration(resources))
+        assertEquals(0, didlKbps(resources))
+        assertEquals("", didlMime(resources))
+        assertEquals(0, didlRate(resources))
+        assertEquals(0, didlBits(resources))
+    }
 }

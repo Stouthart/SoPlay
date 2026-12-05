@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The library: albums as tiles, artists, songs, genres and playlists as a list, by the choice in the page's head,
+<!-- The library: albums as tiles, artists, genres, songs and playlists as a list, by the choice in the page's head,
      under which they scroll. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"

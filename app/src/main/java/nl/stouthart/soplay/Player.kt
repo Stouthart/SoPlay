@@ -687,6 +687,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private var seekable = false // The track can be sought in: a resume can then start from where it was heard
 
         // The output and the clock, changed and read under gate: pause, resume and the position come from elsewhere.
+        @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Java's Object, for wait and notifyAll: Any has neither.
         private val gate = Object()
         private var seeking = false // A seek taken from seekTo is still being handled; under gate
         private var ending = false // The parser has finished; no seek may carry over into the next track.
@@ -1199,7 +1200,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 decoded(c)
             }
             val until = SystemClock.elapsedRealtime() + 2000
-            while (!quit && seekTo < 0 && !decoded(c, 10_000) && SystemClock.elapsedRealtime() < until) Unit
+            while (!quit && seekTo < 0 && !decoded(c, 10_000) && SystemClock.elapsedRealtime() < until) {}
         }
 
         /** Samples to the output: 16-bit and packed 24-bit as they are, float and 32-bit packed to 24-bit first. */
@@ -1640,6 +1641,7 @@ internal class FileSource(context: Context, uri: String) : Source {
  * tried once more from where it was.
  */
 internal class HttpSource(private val url: String, capacity: Int) : Source {
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Java's Object, for wait and notifyAll: Any has neither.
     private val lock = Object()
     private val ring = ByteArray(capacity)
     private var head = 0 // Where in ring the next byte to hand over is

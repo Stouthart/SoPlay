@@ -84,7 +84,7 @@ fun localCoverFile(context: Context, uri: String): ByteArray? {
     return ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
 }
 
-private const val TILE_SIDE = 384 // An album's cover, on a tile or its page: sharp at a tile's width, small in memory
+private const val TILE_SIDE = 384 // An album's cover, on a tile: sharp at its width, small in memory
 private const val ROW_SIDE = 144 // A track's cover in a row of a list: sharp at a row's 48dp, and a long list stays light
 private const val LIST_BYTES = 48 shl 20 // What the lists' covers may take together
 

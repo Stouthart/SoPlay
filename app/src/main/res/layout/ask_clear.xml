@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The question before the queue is cleared, as Deck's: its name and a ✕, what it asks, and Cancel and Clear all at
+     the end. 16dp around; the ✕ reaches out, its glyph's right side on the buttons' right edge. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/card"
+    android:orientation="vertical"
+    android:paddingStart="16dp"
+    android:paddingTop="6dp"
+    android:paddingEnd="2dp"
+    android:paddingBottom="16dp">
+
+    <!-- The ✕ is a button of its own, not the name's drawing. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        tools:ignore="UseCompoundDrawables">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:accessibilityHeading="true"
+            android:text="@string/clear_queue"
+            android:textColor="@color/text2"
+            android:textFontWeight="500"
+            android:textSize="15sp" />
+
+        <ImageView
+            android:id="@+id/ask_close"
+            style="@style/Icon.Flat"
+            android:contentDescription="@string/close"
+            android:src="@drawable/ic_close" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/ask_text"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="14dp"
+        android:textColor="@color/text2"
+        android:textSize="13sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:layout_marginEnd="14dp"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/ask_cancel"
+            style="@style/Pill"
+            android:text="@string/cancel" />
+
+        <TextView
+            android:id="@+id/ask_ok"
+            style="@style/Pill"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/button"
+            android:text="@string/clear_all"
+            android:textColor="@color/on_accent" />
+    </LinearLayout>
+</LinearLayout>

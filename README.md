@@ -1,22 +1,24 @@
-<!-- 1.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Play the music on your Android device, past the mixer
 
 A small Android music player for the files on a phone or tablet. SoPlay hands each track to Android at the track's own sample rate, its samples unchanged. Where the device has a **direct output** for the headphones or DAC in use, the music skips Android's mixer, and with it the resampling. With its **Sonos room** turned on, the same player is a room on your home network too: a controller plays to it as it plays to a **Sonos** speaker, and shows and steers what the device plays from its own library.
 
-<p align="center"><img src="docs/screenshot-s25.jpg" width="360" alt="SoPlay on a Galaxy S25 Edge, in dark mode: a genre's page, with the back arrow, the genre's name and the gear in its head; the genre's tracks, each with its cover, title, artist and album, and length; and at the foot the mini player, with the playing track's cover, title and artist, a line along its top for how far the track is, Previous, Pause and Next"></p>
+<p align="center"><img src="docs/screenshot-s25.jpg" width="360" alt="SoPlay on a Galaxy S25 Edge, in dark mode: a genre's page, with SoPlay's icon, the genre's name and its number of tracks, Play all and the gear in its head, and under them Albums, Artists, Genres, Songs and Playlists, Genres marked; the genre's tracks, each with its cover, its title, and its artist, length and format, the one that plays in green; and at the foot the mini player, with that track's cover, title, artist and album, a line along its top for how far the track is, and Pause"></p>
 
-This is **version 1.2**. The [release notes](RELEASE.md) list what each version changed.
+This is **version 1.3**. The [release notes](RELEASE.md) list what each version changed.
 
 ## What it does
 
-- **Your music, by album, artist, song, genre and playlist.** The library is one folder, the device's `Music` folder until you choose another, with the folders in it. Albums show as tiles with their covers, artists as a list that opens to their albums, genres and playlists as lists that open to their tracks, and songs as one list of every track with its cover. A tap on a track in the songs' list, a genre's or a playlist's plays it, with that list in the queue's place. Where a screen has no room for the five choices, their row scrolls sideways. Android's own index of the device's music tells what is there and what the tags say, so SoPlay scans nothing itself, and a file you add shows once Android has seen it; **Rescan** in Settings has Android look through the folder again.
+- **Your music, by album, artist, genre, song and playlist.** The library is one folder, the device's `Music` folder until you choose another, with the folders in it. Albums show as tiles with their covers, artists as a list that opens to their albums, genres and playlists as lists that open to their tracks, and songs as one list of every track with its cover. A tap on a track in the songs' list, a genre's or a playlist's plays it, with that list in the queue's place. Where a screen has no room for the five choices, their row scrolls sideways. Android's own index of the device's music tells what is there and what the tags say, so SoPlay scans nothing itself, and a file you add shows once Android has seen it; **Rescan** in Settings has Android look through the folder again.
 - **Your playlist files:** the `.m3u`, `.m3u8`, `.pls`, `.wpl` and `.xspf` files in the library's folder, each under its file's name, with its tracks in the file's order. SoPlay reads files of up to 4 MiB and changes none.
-- **A head that tells where you are:** an artist's, a genre's, a playlist's and an album's page name the level above before their own name, as `Genres › Jazz`, and a tap on it goes back there. Where the two don't fit, the shorter stays whole and the longer ends in …; a screen too narrow for both, as a phone's, shows the page's own name alone. The gear at the head's end opens Settings from each of these pages.
-- **Plays an album as it is:** Play starts it at its first track, a tap on a track starts it there, and the album takes the queue's place. Tracks of one format follow each other without a gap.
+- **A head that tells where you are:** every page's head starts with SoPlay's icon, which goes to the library, then the level above, as in `Genres › Jazz`, and the page's own name; a tap on the level above goes there. On the first page, Now Playing and Settings the level above is `SoPlay ›`, as in `SoPlay › Albums`, and in the queue it is `Now Playing ›`. Where the two don't fit, the shorter stays whole and the longer ends in …. A screen too narrow for both, as a phone's, shows the page's own name alone, and `SoPlay ›` takes a screen as wide as a tablet's. After the name, the first page counts what its list holds, an artist's page its albums, and an album's, a genre's and a playlist's page and the queue their tracks. The gear at the head's end opens Settings from the first page and the pages opened from it, which keep the library's choices under the head, with the one you came through marked; a tap on a choice goes to its list. Now Playing, the queue and Settings end on a ✕, back to where they were opened from. Android's back goes back a page from any of them.
+- **Plays an album as it is:** its page lists its tracks in their order, each with its number before its name where every track has one. A tap on a track plays the album from there, and the album takes the queue's place. Tracks of one format follow each other without a gap.
+- **Play all:** the button beside the gear on an album's, a genre's and a playlist's page and under Songs plays the whole list from the top, or with Shuffle on from any of its tracks.
+- **A track's line:** in those lists and in the queue, a track's name has its artist, length and format under it, as `FLAC 44.1 kHz 16-bit`.
 - **As the track is:** 16-bit goes out as 16-bit, anything deeper as 24-bit, mono or stereo, at the track's own rate. FLAC, WAV, AAC and MP3, and whatever else Android's own readers and decoders take.
-- **A mini player** at the foot of every page: the cover, the title with the artist and album, Previous, Play or Pause and Next, and a line on its top edge that shows how far the track is. A tap on the track opens Now Playing.
-- **Now Playing:** the cover, the track, its format, what the output does with it, a time bar that seeks, Shuffle, Previous, Play or Pause, Next and Repeat, **Quick skip** if you set it, and the queue behind the button at its head. In the queue, a tap on a track plays it.
+- **A mini player** at the foot of every page: the cover, the title with the artist and album, Play or Pause, with Previous and Next beside it except on a phone held upright, and a line on its top edge that shows how far the track is. A tap on the track opens Now Playing.
+- **Now Playing:** the cover, the track, its format, what the output does with it, a time bar that seeks, Shuffle, Previous, Play or Pause, Next and Repeat, **Quick skip** if you set it, and the queue behind the button at its head. In the queue, which counts its tracks in its head and has each one's artist, length and format under its name, a tap on a track plays it, a track's ⊖ takes it out, stopping it if it plays, and **Clear** empties the queue after asking; what plays from it then stops.
 - **Quick skip:** two buttons beside Play that skip back or forward 5, 10, 15 or 30 seconds, as chosen in Settings. Back stops at the track's start, forward past its end goes on to the next track, and taps in quick succession add up. They are grayed out where there is nothing to skip in, as with a radio stream.
 - **Long tracks go on where you left them:** a track of 15 minutes or longer, as a podcast's episode or a mix, starts where it was left, whichever track played in between. One played to its end, or left within 30 seconds of it, starts over, and so does one left in its first 3 seconds. Songs start at their beginning.
 - **A handle for long lists:** while a long list or the album tiles scroll, a handle shows at the edge; drag it to go through the whole list at once.
@@ -60,13 +62,13 @@ The build looks for the NDK's compiler where Homebrew puts it on a Mac (`brew in
 echo "ndk.bin=/path/to/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin" >>local.properties
 ```
 
-`./gradlew test` runs the unit tests of the library's index, of the queue, of the commands' reading and answering, of a server's answers to a seek, of a fetch that fails, of where an MP3 file's table of places is, of what place a long track keeps, of what a playlist file lists and which tracks that is, of how a head's two names share its width, and of 16-bit samples packed as 24-bit, on the computer.
+`./gradlew test` runs the unit tests of the library's index, of the queue, of the commands' reading and answering, of a server's answers to a seek, of a fetch that fails, of where an MP3 file's table of places is, of what place a long track keeps, of what a playlist file lists and which tracks that is, of how a head's two names share its width, of what a track's line says, and of 16-bit samples packed as 24-bit, on the computer.
 
 ## Setup
 
 1. Open SoPlay and tap **Allow access**: Android asks whether the app may read the device's music.
 2. Your music is elsewhere than in `Music`: tap the gear, then **Choose folder**, and pick the folder in Android's own picker.
-3. Tap an album, then **Play** or a track.
+3. Tap an album, then a track, or **Play all**.
 
 Music that was copied to the device and doesn't show: tap the gear, then **Rescan**.
 
@@ -78,7 +80,7 @@ The room stays up while SoPlay is in the background. To close it, swipe SoPlay a
 
 | Setting               | Choices                    | What it does                                                                                           |
 | --------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Music folder**      | A folder                   | The folder the library is read from, with the folders in it. **Rescan** has Android look through it again, for music that came in a way Android didn't notice, as a file copied with `adb push`. Choosing another folder closes the pages open under Settings, so Back goes to the library |
+| **Music folder**      | A folder                   | The folder the library is read from, with the folders in it. **Rescan** has Android look through it again, for music that came in a way Android didn't notice, as a file copied with `adb push`. Choosing another folder closes the pages open under Settings, so closing Settings goes to the library |
 | **Sonos room**        | Off, On                    | Whether controllers on the network find the device as a room. Off at first                             |
 | **Read-ahead buffer** | 512 KB, 1 MB, 2 MB, 4 MB   | How much of a track on the network is fetched ahead of what plays. A file on the device needs none     |
 | **Resync delay**      | 125, 250, 500, 1000 ms     | The silence the output plays ahead of the sound each time its stream starts, so headphones or a DAC lock onto it unheard |
@@ -113,7 +115,7 @@ SoPlay sends nothing of its own anywhere: it fetches the tracks, radio streams a
 
 ## Credits
 
-The icons are Google's Material Icons `arrow_back`, `check_circle`, `error`, `library_music`, `music_note`, `pause`, `person`, `play_arrow`, `queue_music`, `repeat`, `repeat_one`, `replay`, `settings`, `shuffle`, `skip_next`, `skip_previous` and `speaker`, under the Apache License 2.0.
+The icons are Google's Material Icons `check_circle`, `close`, `error`, `library_music`, `music_note`, `pause`, `person`, `play_arrow`, `playlist_play`, `queue_music`, `remove_circle_outline`, `repeat`, `repeat_one`, `replay`, `settings`, `shuffle`, `skip_next`, `skip_previous` and `speaker`, under the Apache License 2.0.
 
 ## License
 
