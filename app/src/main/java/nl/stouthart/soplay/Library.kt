@@ -116,6 +116,10 @@ class Playlist(val path: String, val name: String, val tracks: List<Track>) {
 private fun <T> List<T>.same(order: Comparator<String>, name: (T) -> String): Collection<List<T>> =
     groupByTo(TreeMap<String, MutableList<T>>(order), name).values
 
+/** An artist's name as the list of artists sorts it: a leading "The" is passed over. */
+private fun pastThe(name: String) =
+    if (name.startsWith("The ", ignoreCase = true)) name.substring(4).trim().ifEmpty { name } else name
+
 /**
  * The folder the library is read from, with the folders in it: [volume] is "primary" for the device's own storage, or
  * a card's or drive's id as Android writes it; [path] has no slash at either end, and is "" for all of the volume.
@@ -215,6 +219,7 @@ class Library(
                 .sortedWith(compareBy<Album, String>(order) { it.title }.thenBy(order) { it.artist })
             val byYear = compareBy<Album> { it.year }.thenBy(order) { it.title }
             val artists = albums.same(order) { it.artist }.map { of -> Artist(of.minOf { it.artist }, of.sortedWith(byYear)) }
+                .sortedWith(compareBy<Artist, String>(order) { pastThe(it.name) })
             val songs = tracks.sortedWith(compareBy<Track, String>(order) { it.title }.thenBy(order) { it.artist }.thenBy(order) { it.album })
             val genres = songs.same(order) { it.genre }.map { of -> Genre(of.minOf { it.genre }, of) } // In [order], as its map is
             val named = playlists.sortedWith(compareBy<Playlist, String>(order) { it.name }.thenBy { it.path })

@@ -745,7 +745,7 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         val playing = p.state == PlayState.PLAYING || p.state == PlayState.LOADING
         play.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
         play.contentDescription = a.getString(if (playing) R.string.pause else R.string.play)
-        previous.able(p.has(-1))
+        previous.able(p.hasPrevious())
         next.able(p.has(1))
         val on = ColorStateList.valueOf(a.getColor(R.color.accent_text))
         shuffle.imageTintList = if (p.shuffle) on else null

@@ -37,7 +37,7 @@ class Presence(context: Context, private val player: Player) {
 
             override fun onSkipToNext() = act { player.jump(0, 1) }
 
-            override fun onSkipToPrevious() = act { player.jump(0, -1) }
+            override fun onSkipToPrevious() = player.previous()
 
             override fun onSeekTo(ms: Long) = act { player.seek(ms) }
         })
@@ -50,7 +50,8 @@ class Presence(context: Context, private val player: Player) {
         val playing = state == PlayState.PLAYING || state == PlayState.LOADING
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
         if (player.durationMs > 0) actions = actions or PlaybackState.ACTION_SEEK_TO
-        if (player.queued) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        if (player.queued) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if (player.hasPrevious()) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(actions)

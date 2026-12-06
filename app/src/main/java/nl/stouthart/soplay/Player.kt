@@ -40,7 +40,9 @@ private const val KEPT_FORMAT = 2 // That file: this number first, so another ma
 private const val SKIP_BEFORE_SEEK_BLOCKS = 40
 private const val SKIP_BEFORE_SEEK_MS = 400.0 // The first of a track read and dropped before it is sought to a kept place
 private const val RESUME_MIN_MS = 3000L // A place nearer the start than this isn't kept: the track starts over
+private const val RESTART_S = 5 // Past this, Previous goes back to the track's start, as UPnP Deck's does
 private const val KEEP_AFTER_MS = 1000L // A change is written this long after it, with those that came meanwhile
+private const val SPARE_MS = 2000L // A stopped track's direct output is held this long for the next one (Spare)
 private const val PLACE_FILE = "place" // Beside the queue's file: where in the track it is, alone (Queue.keepPlace)
 private const val PLACE_EVERY_MS = 5000L // That is written this often while a track plays: the most a sudden end loses
 private const val LONG_MS = 15 * 60_000L // A track this long, as a podcast's episode, keeps its place (Places)
@@ -85,6 +87,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     private var worker: Worker? = null
     private val queue = Queue() // Under lock
     private val places = Places(context) // Where the long tracks were left
+    private val spare = Spare { close -> keeper.schedule(close, SPARE_MS, TimeUnit.MILLISECONDS) }
 
     // The commands that change what plays run one at a time, in the order they came. A controller's, a headset's key
     // and the screen's button each come on a thread of their own, and most are two steps, a stop and a start, which
@@ -436,15 +439,18 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         changed()
     }
 
-    /** Ends what plays, and waits until its output is let go. */
-    private fun halt() {
+    /**
+     * Ends what plays, and waits until its thread has let go of the output. With [hold], a direct one stays open a
+     * moment for a track that may follow.
+     */
+    private fun halt(hold: Boolean = true) {
         val w = synchronized(lock) {
             leave(place())
             restUri = "" // What plays next isn't where the kept place was
             restMs = 0
             worker.also { worker = null }
         }
-        w?.quit()
+        w?.quit(hold)
         audio.abandonAudioFocusRequest(focus)
         state = PlayState.STOPPED
         playing = null
@@ -457,9 +463,10 @@ class Player(private val context: Context, id: String, private val tell: () -> U
      * that was closed; it doesn't wait.
      */
     fun rest() = soon {
+        spare.close() // The app is closed: nothing follows
         if (state == PlayState.STOPPED) return@soon // Nothing loaded: a place kept before stays
         val (at, ms) = synchronized(lock) { place() }
-        halt()
+        halt(hold = false)
         synchronized(lock) {
             if (at == uri && ms >= RESUME_MIN_MS) {
                 restUri = at
@@ -538,6 +545,15 @@ class Player(private val context: Context, id: String, private val tell: () -> U
 
     /** Whether the queue has a track [by] steps on from the one that plays. */
     fun has(by: Int) = synchronized(lock) { queued && queue.step(by) != 0 }
+
+    /** Whether Previous has somewhere to go: a track before, or this one's start. */
+    fun hasPrevious() = synchronized(lock) { has(-1) || lengthMs() > 0 }
+
+    /** To the track's start past RESTART_S seconds, or with none before it; else to the one before. */
+    fun previous() = soon {
+        val start = synchronized(lock) { lengthMs() > 0 && (positionMs / 1000 > RESTART_S || !has(-1)) }
+        if (start) seekNow(0) else jumpNow(0, -1)
+    }
 
     /** Adds to the queue at place [at] (0: its end); the place the first one took, 0 for more than the queue takes. */
     fun add(items: List<Item>, at: Int): Int = inTurn {
@@ -627,6 +643,9 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private var quit = false
 
         @Volatile
+        private var hold = false // Told to quit for a track that may follow: a direct output is held for it
+
+        @Volatile
         var paused = false
             private set
 
@@ -646,6 +665,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private var outRate = 0
         private var outBits = 0
         private var outChannels = 0
+        private var openedFor: OpenedFor? = null // What out was opened for
         private var baseMs = 0L // Where in the track the output last started from
         private var writtenBytes = 0L
         private val writtenMs: Long
@@ -749,8 +769,9 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         }
 
         /** Ends the thread and waits for it to let go of the output: the next track may need the same one. */
-        fun quit() {
+        fun quit(hold: Boolean) {
             synchronized(gate) {
+                this.hold = hold
                 quit = true
                 halt()
                 gate.notifyAll()
@@ -1053,9 +1074,13 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 if (encoding == PARSER_32BIT) encoding = AudioFormat.ENCODING_PCM_32BIT
                 if (encoding !in PLAYABLE) throw IllegalStateException("sample encoding $encoding")
                 sourceBits = bitsOf(encoding)
+                spare.only(rate, sourceBits, channels)
                 return
             }
             if (mime == MediaFormat.MIMETYPE_AUDIO_FLAC) sourceBits = flacBits(f) ?: 16
+            // An output held for another format closes now: Android lets go of it while the first samples are made.
+            // Not for AAC: its decoder can put out another rate or channel count than the file names.
+            if (mime != MediaFormat.MIMETYPE_AUDIO_AAC) spare.only(rate, if (sourceBits > 16) 24 else 16, channels)
             // Deeper than 16-bit: as float, which holds 24 bits exactly; a decoder hands out 16-bit otherwise.
             if (sourceBits > 16) f.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
             f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 0), 1 shl 18))
@@ -1245,7 +1270,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         /**
          * The track's first samples are here: an output for them. The one the track before left open, when that had
          * the same rate, depth and channels, so the two follow each other without a gap; else that one plays out
-         * first and a new one opens.
+         * first and a new one opens. A track that takes the place of a stopped one starts on that one's direct output
+         * where it is held and fits (Spare).
          */
         private fun open() {
             if (channels > 2) throw IllegalStateException("$channels channels")
@@ -1259,8 +1285,12 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 o = null
             }
             if (quit) return
+            var format = openedFor
             if (o == null) {
-                o = Output.open(audio, rate, bits, channels) ?: throw IllegalStateException("no output for $rate Hz, $bits-bit")
+                format = OpenedFor(rate, bits, channels, outputDevices(audio))
+                o = spare.take(format)
+                    ?: Output.open(audio, rate, bits, channels)
+                    ?: throw IllegalStateException("no output for $rate Hz, $bits-bit")
             }
             val name = if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) containerName(parser!!.parserName) else codecName(mime)
             // What reaches the output: a decoder that hands out 16-bit for a deeper source has cut it down already.
@@ -1268,6 +1298,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             var lead = 0
             synchronized(gate) {
                 out = o // Also when the thread was told to quit meanwhile: it still has to let go of it
+                openedFor = format
                 if (quit) return // Paused by then, and to stay so
                 playing = sound
                 // What the output still holds of the track before plays first.
@@ -1339,13 +1370,15 @@ class Player(private val context: Context, id: String, private val tell: () -> U
 
         /**
          * Lets go of the output. Of a track given up, what still waits is dropped first: left there, it plays before
-         * the next track. Here and not at the pause, as a write under way then still adds to it.
+         * the next track. Here and not at the pause, as a write under way then still adds to it. A direct one of a
+         * track stopped for what may follow is then held for it instead of closed (Spare).
          */
         private fun shut() {
             synchronized(gate) {
                 out?.let {
                     if (quit) it.flush()
-                    it.close()
+                    val format = openedFor
+                    if (quit && hold && format != null && it.direct) spare.put(it, format) else it.close()
                 }
                 out = null
                 since = 0

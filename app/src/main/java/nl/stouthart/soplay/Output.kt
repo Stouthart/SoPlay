@@ -148,6 +148,57 @@ interface Output {
     }
 }
 
+/** What an output was opened for: the samples' form, and the devices Android played music to then. */
+internal data class OpenedFor(val rate: Int, val bits: Int, val channels: Int, val devices: List<Int>)
+
+/**
+ * The direct output of a track just stopped, held open for the next. Android has one, and takes about half a second to
+ * let go of it before another stream gets it: a track of the same rate, depth and channels, to the same device, starts
+ * on the held one without that wait. It comes paused and emptied. [later] runs the close of one that nothing took.
+ * One call at a time: a close under way is done, and Output.closedAt set, before the next track asks.
+ */
+internal class Spare(private val later: (Runnable) -> Unit) {
+    private class Held(val out: Output, val format: OpenedFor)
+
+    private var held: Held? = null
+
+    @Synchronized
+    fun put(out: Output, format: OpenedFor) {
+        close()
+        val h = Held(out, format)
+        held = h
+        later { synchronized(this) { if (held === h) close() } }
+    }
+
+    /** The one held, when it was opened for [format] and is still direct; null for none, and any other is closed. */
+    @Synchronized
+    fun take(format: OpenedFor): Output? {
+        val h = held ?: return null
+        if (h.format == format && h.out.direct) {
+            held = null
+            return h.out
+        }
+        close()
+        return null
+    }
+
+    /** Closes the one held unless it is for samples of this form. */
+    @Synchronized
+    fun only(rate: Int, bits: Int, channels: Int) {
+        val f = held?.format ?: return
+        if (f.rate != rate || f.bits != bits || f.channels != channels) close()
+    }
+
+    @Synchronized
+    fun close() {
+        held?.out?.close()
+        held = null
+    }
+}
+
+/** The devices Android plays music to now, by its numbers for them: a device plugged in anew gets a new one. */
+fun outputDevices(audio: AudioManager): List<Int> = audio.getAudioDevicesForAttributes(MUSIC).map { it.id }
+
 /**
  * Takes 16-bit samples for a 24-bit stream, where a direct output refuses 16-bit and takes 24-bit, as a Legion Tab's
  * over Bluetooth at 44.1 kHz. The zero byte below each sample changes none of them.

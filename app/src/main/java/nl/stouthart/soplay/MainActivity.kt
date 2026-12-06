@@ -264,10 +264,10 @@ class MainActivity : Activity() {
         p.soon { if (p.state == PlayState.PLAYING || p.state == PlayState.LOADING) p.pause() else p.play() }
     }
 
-    /** To the queue's next track (1) or the one before (-1). */
+    /** To the queue's next track (1), or Previous (-1): see Player.previous. */
     fun step(by: Int) {
         val p = player
-        p.soon { p.jump(0, by) }
+        if (by < 0) p.previous() else p.soon { p.jump(0, by) }
     }
 
     /** What plays, the library or a setting changed: the mini player and the page that shows, anew. */
@@ -291,7 +291,7 @@ class MainActivity : Activity() {
             val playing = p.state == PlayState.PLAYING || p.state == PlayState.LOADING
             dockPlay.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
             dockPlay.contentDescription = getString(if (playing) R.string.pause else R.string.play)
-            dockPrevious.able(p.has(-1))
+            dockPrevious.able(p.hasPrevious())
             dockNext.able(p.has(1))
         }
         page.show()

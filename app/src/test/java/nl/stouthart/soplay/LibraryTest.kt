@@ -187,6 +187,13 @@ class LibraryTest {
     }
 
     @Test
+    fun anArtistsLeadingTheIsPassedOverInTheirOrder() {
+        val names = listOf("Tangent", "The Beacons", "Aurora", "THE Cobalts", "Thea")
+        val l = library(*names.mapIndexed { i, n -> track(i + 1L, "t$i", i + 1L, artist = n) }.toTypedArray())
+        assertEquals(listOf("Aurora", "The Beacons", "THE Cobalts", "Tangent", "Thea"), l.artists.map { it.name })
+    }
+
+    @Test
     fun anArtistInTwoSpellingsIsOne() {
         val l = library(
             track(1, "a", 1, artist = "Some Band", year = 2001),

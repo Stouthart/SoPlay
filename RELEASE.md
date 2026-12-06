@@ -1,8 +1,14 @@
-<!-- 1.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.5 - December 2026
+
+- **A quicker change of track** on the direct output: a tap on another track, Next and Previous keep the output open for a track of the same rate, depth and channels, which saves the half second Android takes to free it.
+- **Previous as in UPnP Deck:** from 0:06 on it goes back to the track's start, and at any time where no track comes before it; the media controls and headset keys too.
+- **Artists sort past a leading "The",** with their names shown whole.
 
 ## 1.4 - December 2026
 
