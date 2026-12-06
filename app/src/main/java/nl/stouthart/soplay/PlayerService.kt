@@ -11,10 +11,18 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import java.net.Inet4Address
 
 private const val CHANNEL = "player"
 
@@ -39,8 +47,28 @@ class PlayerService : Service() {
 
     private var serving = false // The room is on here: the server and the search's answer are up, or the port was taken
     private var listening = false // For Android's warning below
-    private val server = Server(::document) { speaker.handle(it) }
-    private val search = Ssdp { speaker.found(it) }
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val server = Server({ connectivity.mobile(it) }, ::document) { speaker.handle(it) }
+    private val search = Ssdp({ connectivity.mobile(it) }) { speaker.found(it) }
+
+    // A search is heard on the networks there are as the listening starts (Ssdp): it starts anew when Wi-Fi or a
+    // cable comes up later, or gets another address.
+    private var watching = false
+    private val networks = object : ConnectivityManager.NetworkCallback() {
+        private var addresses = emptyList<Inet4Address>()
+
+        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+            val now = link.linkAddresses.map { it.address }.filterIsInstance<Inet4Address>()
+            if (now == addresses) return
+            addresses = now
+            search.stop()
+            search.start()
+        }
+
+        override fun onLost(network: Network) {
+            addresses = emptyList()
+        }
+    }
 
     // Wi-Fi hands a search of the network on to the app only while this is held.
     private val multicast by lazy {
@@ -110,6 +138,12 @@ class PlayerService : Service() {
                 if (!portTaken) {
                     multicast.acquire()
                     search.start()
+                    val lan = NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                        .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                        .build()
+                    connectivity.registerNetworkCallback(lan, networks, Handler(Looper.getMainLooper()))
+                    watching = true
                 }
             } else {
                 silent()
@@ -124,6 +158,8 @@ class PlayerService : Service() {
 
     /** The speaker goes: no answer to a search, no server. */
     private fun silent() {
+        if (watching) connectivity.unregisterNetworkCallback(networks)
+        watching = false
         search.stop()
         if (multicast.isHeld) multicast.release()
         server.stop()

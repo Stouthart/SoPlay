@@ -64,7 +64,7 @@
                     android:gravity="center" />
 
                 <!-- The output: its rate green when it runs at the track's own, the direct one named, and in the
-                     warning colour when Android's mixer resamples; then the name of what it plays to. -->
+                     warning color when Android's mixer resamples; then the name of what it plays to. -->
                 <TextView
                     android:id="@+id/now_output"
                     style="@style/Meta"

@@ -1,4 +1,4 @@
-<!-- The seek bar's line, 4dp with round ends: the accent up to where the track is, the divider's grey beyond. -->
+<!-- The seek bar's line, 4dp with round ends: the accent up to where the track is, the divider's gray beyond. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:id="@android:id/background"

@@ -21,12 +21,12 @@ fun speakerId(context: Context): String {
     return "RINCON_${own}0$PORT"
 }
 
+private const val NAME_AGE_MS = 5_000L
+
 /**
  * The speaker a controller sees: the commands a Sonos speaker takes for playing an address or its queue, its
  * position and the volume, answered for this device. A room by itself: it never joins a group.
  */
-private const val NAME_AGE_MS = 5_000L
-
 class Speaker(private val context: Context, private val id: String, private val player: Player) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val stream = AudioManager.STREAM_MUSIC
@@ -45,7 +45,6 @@ class Speaker(private val context: Context, private val id: String, private val 
         "<manufacturer>Stouthart</manufacturer><modelName>SoPlay</modelName><displayName>SoPlay</displayName>" +
         "<roomName>${escape(name)}</roomName><UDN>uuid:$id</UDN></device></root>"
 
-    /** The answer to a search for [SEARCH_TARGET]. */
     // What Android names the output, asked again after five seconds: a controller asks where the track is every few
     // seconds, and the answer changes when a device is plugged in or out, not between two such questions.
     private var outputNamed = ""
@@ -60,13 +59,14 @@ class Speaker(private val context: Context, private val id: String, private val 
         outputNamed
     }
 
+    /** The answer to a search for [SEARCH_TARGET]. */
     fun found(local: String) = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: ${location(local)}\r\n" +
         "SERVER: Android UPnP/1.0 SoPlay/${BuildConfig.VERSION_NAME}\r\nST: $SEARCH_TARGET\r\nUSN: uuid:$id::$SEARCH_TARGET\r\n\r\n"
 
     fun handle(call: Call): Reply = when (call.service) {
         // A command takes one turn for all of it: where "next" is, or the place a seek counts from, is read in the
         // same turn as the change, and the answer tells of that change. What only asks doesn't wait for a turn.
-        "AVTransport" -> if (call.action.startsWith("Get")) transport(call) else player.inTurn(Reply.error(501)) {
+        "AVTransport" -> if (call.action.startsWith("Get")) transport(call) else player.inTurn {
             // A command on its way as the room shut has its turn after that: refused, so it starts nothing.
             if ((context.applicationContext as App).roomUp) transport(call) else Reply.error(501)
         }

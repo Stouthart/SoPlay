@@ -95,15 +95,15 @@ private const val BLUR_DP = 34f // A blur of 20dp, as a web page counts one (its
 private const val SATURATE = 1.8f
 
 /**
- * Frosted glass, as a page's head and the mini player are: what is [behind] it shows through blurred, its colours
+ * Frosted glass, as a page's head and the mini player are: what is [behind] it shows through blurred, its colors
  * stronger, under a wash of the page's ground; what it holds is drawn over that. Without something behind it, the
  * page's ground alone.
  */
 class Glass(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
     private val blurred = RenderNode("glass").apply {
         val radius = BLUR_DP * resources.displayMetrics.density
-        val colours = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(SATURATE) })
-        setRenderEffect(RenderEffect.createColorFilterEffect(colours, RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)))
+        val colors = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(SATURATE) })
+        setRenderEffect(RenderEffect.createColorFilterEffect(colors, RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)))
     }
     private val here = IntArray(2)
     private val there = IntArray(2)

@@ -54,7 +54,7 @@
     <string name="format_rated">%1$s %2$d kb/s %3$s</string> <!-- MP3 320 kb/s 44.1 kHz -->
     <string name="format_unrated">%1$s %2$s</string> <!-- AAC 44.1 kHz -->
     <!-- What the output behind the stream runs at: the direct one, at the track's own rate; or Android's mixer, at
-         that same rate, or at its own, which shows in the warning colour: the rate under the track's own says it
+         that same rate, or at its own, which shows in the warning color: the rate under the track's own says it
          all. No promise beyond Android: a Bluetooth codec at another rate still resamples after it. -->
     <string name="direct_at">Direct %1$s</string>
     <string name="output_at">Output %1$s</string>

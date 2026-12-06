@@ -1,4 +1,4 @@
-<!-- What stands where a cover would: the panel's grey with a note on it. -->
+<!-- What stands where a cover would: the panel's gray with a note on it. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">

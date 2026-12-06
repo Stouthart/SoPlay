@@ -1,4 +1,4 @@
-<!-- What stands for a playlist in a list: the glyph on the panel's grey, as a cover's place without one. -->
+<!-- What stands for a playlist in a list: the glyph on the panel's gray, as a cover's place without one. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">

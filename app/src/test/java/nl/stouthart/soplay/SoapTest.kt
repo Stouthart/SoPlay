@@ -1,10 +1,16 @@
 package nl.stouthart.soplay
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 class SoapTest {
     private val avt = "urn:schemas-upnp-org:service:AVTransport:1"
@@ -52,6 +58,55 @@ class SoapTest {
         } finally {
             source.close()
         }
+    }
+
+    @Test(timeout = 5_000)
+    fun aServerWithoutRangesIsReadUpToThePlace() {
+        val file = ByteArray(1000) { it.toByte() }
+        ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
+            thread(isDaemon = true) {
+                while (true) {
+                    val client = try {
+                        server.accept()
+                    } catch (e: IOException) {
+                        break
+                    }
+                    try {
+                        client.use {
+                            val asked = it.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                            while (asked.readLine().isNotEmpty()) Unit
+                            val out = it.getOutputStream()
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${file.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                            out.write(file) // All of it, whatever was asked
+                        }
+                    } catch (e: IOException) { // A fetch that was left for another
+                    }
+                }
+            }
+            val source = HttpSource("http://127.0.0.1:${server.localPort}/track.flac", 64)
+            try {
+                assertEquals(1000L, source.getLength())
+                source.seekToPosition(600) // Past what is waiting
+                val got = ByteArray(8)
+                var n = 0
+                while (n < got.size) n += source.read(got, n, got.size - n)
+                assertArrayEquals(file.copyOfRange(600, 608), got)
+                assertFalse(source.canSeek)
+            } finally {
+                source.close()
+            }
+        }
+    }
+
+    @Test
+    fun theRoomIsAskedByItsAddress() {
+        assertTrue(addressed("192.168.1.20:1400"))
+        assertTrue(addressed("10.0.0.7"))
+        assertTrue(addressed("[fe80::1%wlan0]:1400"))
+        assertTrue(addressed(null))
+        assertFalse(addressed("phone.local:1400"))
+        assertFalse(addressed("192.168.1.20.example.com"))
+        assertFalse(addressed("localhost:1400"))
     }
 
     @Test

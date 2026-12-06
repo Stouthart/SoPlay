@@ -164,6 +164,61 @@ class QueueTest {
         assertEquals(8, q.step(1))
     }
 
+    /** The tracks still to come after the current one, in the draw's order. */
+    private fun ahead(q: Queue) = generateSequence(1) { it + 1 }.map { q.step(it) }.takeWhile { it != 0 }.map { q.all()[it - 1].uri }.toList()
+
+    /** Those that came before it. */
+    private fun behind(q: Queue) = generateSequence(1) { it + 1 }.map { q.step(-it) }.takeWhile { it != 0 }.map { q.all()[it - 1].uri }.toList()
+
+    @Test
+    fun theDrawStaysAsTracksComeAndGo() {
+        repeat(50) { // The draw is another each time
+            val q = filled(12)
+            q.shuffle = true
+            repeat(5) { q.advance() }
+            val playing = q.current!!.uri
+            val heard = behind(q)
+            val coming = ahead(q)
+            // One still to come goes: what was heard, what plays and the rest keep their order
+            q.remove(q.all().indexOfFirst { it.uri == coming[2] } + 1)
+            assertEquals(playing, q.current!!.uri)
+            assertEquals(heard, behind(q))
+            assertEquals(coming - coming[2], ahead(q))
+            // One heard goes: it alone is missing
+            q.remove(q.all().indexOfFirst { it.uri == heard[1] } + 1)
+            assertEquals(playing, q.current!!.uri)
+            assertEquals(heard - heard[1], behind(q))
+            assertEquals(coming - coming[2], ahead(q))
+            // New ones, at the front of the queue: all of them still to come
+            val left = ahead(q)
+            q.add(items("x", "y", "z"), 1)
+            assertEquals(playing, q.current!!.uri)
+            assertEquals(heard - heard[1], behind(q))
+            assertEquals(left, ahead(q).filter { it in left })
+            assertEquals((left + items("x", "y", "z").map { it.uri }).toSet(), ahead(q).toSet())
+            // The one that plays goes: the one that followed it in the draw takes its turn
+            val next = ahead(q).first()
+            q.remove(q.index)
+            assertEquals(next, q.current!!.uri)
+            assertEquals(heard - heard[1], behind(q))
+        }
+    }
+
+    @Test
+    fun removingTheEndOfTheDraw() {
+        val q = filled(3)
+        q.shuffle = true
+        while (q.step(1) != 0) q.advance()
+        val before = q.all()[q.step(-1) - 1].uri
+        q.remove(q.index) // The last of the draw: back to the one before
+        assertEquals(before, q.current!!.uri)
+        q.remove(q.index)
+        q.remove(q.index)
+        assertEquals(0, q.index)
+        assertEquals(1, q.add(items("a"), 0)) // Into an emptied queue, shuffle still on
+        assertEquals(1, q.index)
+    }
+
     @Test
     fun checkingTheEndDoesNotAdvanceTheQueue() {
         val q = filled(2)

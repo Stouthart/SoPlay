@@ -1,11 +1,13 @@
 package nl.stouthart.soplay
 
+import android.Manifest.permission.ACCESS_LOCAL_NETWORK
 import android.Manifest.permission.READ_MEDIA_AUDIO
 import android.media.MediaScannerConnection
 import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -77,8 +79,15 @@ class App : Application() {
     @Volatile
     var closed = false
 
-    /** The room is to be up: its setting is on, and the app isn't swiped away. */
-    val roomUp get() = Room.get(this) && !closed
+    /** Android 17 keeps an app off the local network until its user allows it. */
+    val networkAllowed
+        get() = Build.VERSION.SDK_INT < 37 || checkSelfPermission(ACCESS_LOCAL_NETWORK) == PERMISSION_GRANTED
+
+    /** The screen has asked for the local network by itself, for a room already on: once while the app runs. */
+    var networkAsked = false
+
+    /** The room is to be up: its setting is on, the network is allowed, and the app isn't swiped away. */
+    val roomUp get() = Room.get(this) && !closed && networkAllowed
 
     /** The service is wanted: the room is up, or a track is loaded. */
     val wanted get() = roomUp || player.state != PlayState.STOPPED

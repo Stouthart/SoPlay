@@ -1,8 +1,17 @@
-<!-- 1.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 1.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 1.4 - December 2026
+
+- **Your place in the library stays** when it is read again, as after a new photo or download on the device.
+- **Shuffle keeps its order** as tracks are added to the queue or taken out of it.
+- **An artist written in two ways,** as in capitals and not, is one artist.
+- **Covers:** after a fast scroll those in sight come first, and a changed one shows without a restart.
+- **The Sonos room** is also found when the Wi-Fi comes up after it, stays off mobile data, and refuses a caller that asks for the device by a name.
+- **A seek on a server that sends only whole files** goes to its place instead of ending the track.
 
 ## 1.3 - December 2026
 

@@ -1,7 +1,7 @@
 // The direct output. Android's public players can't ask for an output that bypasses the mixer; the platform's own
 // native player (android::AudioTrack in libaudioclient.so) can, with an output flag. That player is not a public
 // interface: its functions are found in the libraries the process has already loaded, by reading each library file's
-// symbol table and adding the address it is loaded at. Covers Android 13 to 17: 17 added one argument to set().
+// symbol table and adding the address it is loaded at. Covers Android 14 to 17: 17 added one argument to set().
 // Where a phone has no direct output for the device in use, Android itself falls back to its mixer.
 #include <android/log.h>
 #include <elf.h>
@@ -27,7 +27,7 @@ enum { CTOR, SET16, SET17, START, STOP, PAUSE, FLUSH, WRITE, VTABLE, INC, DEC, R
 
 static const char *const NAMES[COUNT] = {
     [CTOR] = "_ZN7android10AudioTrackC1ERKNS_7content22AttributionSourceStateE",
-    [SET16] = SET, // Android 13 to 16
+    [SET16] = SET, // Android 14 to 16
     [SET17] = SET "RKNSt3__112basic_stringIcNSR_11char_traitsIcEENSR_9allocatorIcEEEE", // 17: one text argument more
     [START] = "_ZN7android10AudioTrack5startEv",
     [STOP] = "_ZN7android10AudioTrack4stopEv",
@@ -207,10 +207,6 @@ JNIEXPORT void JNICALL Java_nl_stouthart_soplay_Direct_pause(JNIEnv *env, jobjec
 
 JNIEXPORT void JNICALL Java_nl_stouthart_soplay_Direct_flush(JNIEnv *env, jobject self, jlong handle) {
   ((void_t)fn[FLUSH])(TRACK->object);
-}
-
-JNIEXPORT void JNICALL Java_nl_stouthart_soplay_Direct_stop(JNIEnv *env, jobject self, jlong handle) {
-  ((void_t)fn[STOP])(TRACK->object);
 }
 
 // Bytes taken, waiting for room while the stream plays; less than asked, or 0, while it is paused. Negative: failed.

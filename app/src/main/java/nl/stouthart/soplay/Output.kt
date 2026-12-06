@@ -48,8 +48,6 @@ object Direct {
 
     external fun flush(handle: Long)
 
-    external fun stop(handle: Long)
-
     external fun write(handle: Long, buffer: ByteBuffer, offset: Int, length: Int): Int
 
     external fun close(handle: Long)

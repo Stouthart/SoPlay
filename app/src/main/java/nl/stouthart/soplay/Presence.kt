@@ -122,12 +122,6 @@ class Presence(context: Context, private val player: Player) {
             Log.w(TAG, "stand-in", e)
         }
     }
-
-    fun release() {
-        standIn?.release()
-        standIn = null
-        session.release()
-    }
 }
 
 /**

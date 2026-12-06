@@ -29,7 +29,6 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -94,70 +93,37 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     private var turnThread: Thread? = null
     private val turns = Executors.newSingleThreadExecutor { work -> Thread(work, "turn").also { turnThread = it } }
 
-    // Shut down: a command that still gets a turn, as one that came in beside the last stop, changes nothing.
-    @Volatile
-    private var down = false
-
     /**
-     * [what] in its turn, and what it made; [otherwise] once the player is shut down. Inside a turn, at once: so a
-     * command of several steps, as one that reads where the queue is and then adds to it, takes one turn for all.
+     * [what] in its turn, and what it made. Inside a turn, at once: so a command of several steps, as one that reads
+     * where the queue is and then adds to it, takes one turn for all.
      */
-    fun <T> inTurn(otherwise: T, what: () -> T): T {
+    fun <T> inTurn(what: () -> T): T {
         if (Thread.currentThread() === turnThread) return what()
         return try {
-            turns.submit(Callable { if (down) otherwise else what() }).get()
-        } catch (e: RejectedExecutionException) {
-            otherwise
+            turns.submit(Callable { what() }).get()
         } catch (e: ExecutionException) {
             throw e.cause ?: e
         }
     }
 
     /** [what] in its turn, without waiting for it: for the screen's thread, which may not wait. */
-    fun soon(what: () -> Unit) {
+    fun soon(what: () -> Unit) = turns.execute {
         try {
-            turns.execute {
-                try {
-                    if (!down) what()
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "command", e)
-                }
-            }
-        } catch (e: RejectedExecutionException) { // Shut down: nothing more to do.
+            what()
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "command", e)
         }
     }
 
     /** Queues a pause when Android warns it may reroute sound to the speaker. */
     fun outputGoing() = soon { pauseNow() }
 
-    /** Ends what plays and takes no more commands. It doesn't wait: the output is let go of behind the caller. */
-    fun shutDown() {
-        down = true // Before the last stop goes in: whatever gets a turn behind it finds this, and starts nothing
-        // What changed in the last moment is written here, before this returns, and nothing after it (keep): a room
-        // turned on again right away reads a file that is whole and that this player no longer touches. Nothing to
-        // write, as most times, costs nothing.
-        keeper.shutdownNow()
-        covers.shutdownNow()
-        unkept.set(true) // The place in the track as the room goes off is a change too
-        write()
-        try {
-            turns.execute {
-                try {
-                    stopNow()
-                } catch (e: RuntimeException) {
-                    Log.w(TAG, "stop", e)
-                }
-            }
-        } catch (e: RejectedExecutionException) { // Shut down before.
-        }
-        turns.shutdown()
-    }
-
-    // What is set to play and the queue are kept in a file of the app's own, so they are there again when the room is
-    // turned on, as a speaker has its queue after a power cut: the tracks, the place of the one that played, shuffle
-    // and repeat, and where in that track it was, as it stood at a pause or as the room went off. Where Android's backup doesn't look: the addresses are the home's
-    // own, some of them signed. Written a moment after a change of any of those (keep), off the threads that play and
-    // answer, so a queue that fills in many steps is written once; and what is left as the room goes off (shutDown).
+    // What is set to play and the queue are kept in a file of the app's own, so they are there again the next time the
+    // app starts, as a speaker has its queue after a power cut: the tracks, the place of the one that played, shuffle
+    // and repeat, and where in that track it was, as it stood at a pause or a stop. Where Android's backup doesn't
+    // look: the addresses are the home's own, some of them signed. Written a moment after a change of any of those
+    // (keep), on a thread of their own, off those that play and answer, so a queue that fills in many steps is written
+    // once.
     //
     // The place in the track has a small file of its own too, written with the queue's and every few seconds while a
     // track plays: the app can end without a word, as when it is installed anew or the device restarts, and the next
@@ -167,8 +133,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     private val keeper = Executors.newSingleThreadScheduledExecutor { work -> Thread(work, "keep") }
     private val unkept = AtomicBoolean() // A change waits to be written
 
-    // Where in the track it was, from the file, for the first Play after a Turn on: the track's address and the time in
-    // it. Empty: none, the track starts at its beginning. Under lock; taken by that Play, or dropped by a Stop, a jump
+    // Where in the track it was, for the first Play after the app started or was swiped away: the track's address and
+    // the time in it. Empty: none, the track starts at its beginning. Under lock; taken by that Play, or dropped by a Stop, a jump
     // or another thing to play (halt).
     private var restUri = ""
     private var restMs = 0L
@@ -177,42 +143,34 @@ class Player(private val context: Context, id: String, private val tell: () -> U
 
     /** What is set to play, or the queue, changed: written a moment from now, with what changes meanwhile. */
     private fun keep() {
-        if (unkept.getAndSet(true)) return
-        try {
-            // Not once the room goes off: shutDown's own write is the last, also for a write that had just begun
-            // its turn here and would find a change that came after it.
-            keeper.schedule({ synchronized(kept) { if (!down) write() } }, KEEP_AFTER_MS, TimeUnit.MILLISECONDS)
-        } catch (e: RejectedExecutionException) { // Shut down: as the room goes off, a change isn't kept.
-        }
+        if (!unkept.getAndSet(true)) keeper.schedule({ write() }, KEEP_AFTER_MS, TimeUnit.MILLISECONDS)
     }
 
     private fun write() {
-        synchronized(kept) { // One at a time: the keeper's and shutDown's
-            if (!unkept.getAndSet(false)) return
-            val bytes = ByteArrayOutputStream()
-            val where = synchronized(lock) {
-                val out = DataOutputStream(bytes) // Into memory: nothing to close, nothing that can fail
-                out.writeInt(KEPT_FORMAT)
-                Queue.put(out, transport)
-                Queue.put(out, transportMeta)
-                queue.save(out)
-                place().also { (at, ms) ->
-                    Queue.put(out, at)
-                    out.writeLong(ms)
-                }
+        if (!unkept.getAndSet(false)) return
+        val bytes = ByteArrayOutputStream()
+        val where = synchronized(lock) {
+            val out = DataOutputStream(bytes) // Into memory: nothing to close, nothing that can fail
+            out.writeInt(KEPT_FORMAT)
+            Queue.put(out, transport)
+            Queue.put(out, transportMeta)
+            queue.save(out)
+            place().also { (at, ms) ->
+                Queue.put(out, at)
+                out.writeLong(ms)
             }
-            try {
-                val fresh = File(kept.path + ".new") // Whole before it takes the name
-                fresh.writeBytes(bytes.toByteArray())
-                if (!fresh.renameTo(kept)) throw IOException("rename")
-            } catch (e: IOException) {
-                Log.w(TAG, "queue not kept", e)
-            }
-            keepPlace(where)
         }
+        try {
+            val fresh = File(kept.path + ".new") // Whole before it takes the name
+            fresh.writeBytes(bytes.toByteArray())
+            if (!fresh.renameTo(kept)) throw IOException("rename")
+        } catch (e: IOException) {
+            Log.w(TAG, "queue not kept", e)
+        }
+        keepPlace(where)
     }
 
-    /** Writes [where] in the track it is to the place's own file, which is the one read at the start. Under kept. */
+    /** Writes [where] in the track it is to the place's own file, which is the one read at the start. */
     private fun keepPlace(where: Pair<String, Long>) {
         try {
             Queue.keepPlace(placed, where.first, where.second)
@@ -224,14 +182,11 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     /** While a track plays: where it is, written every few seconds, for a start after an end without a word. */
     private fun keepPlaying() {
         try {
-            synchronized(kept) {
-                if (down) return
-                val where = synchronized(lock) {
-                    if (state != PlayState.PLAYING) return
-                    place().also(::leave)
-                }
-                keepPlace(where)
+            val where = synchronized(lock) {
+                if (state != PlayState.PLAYING) return
+                place().also(::leave)
             }
+            keepPlace(where)
         } catch (e: RuntimeException) { // The next one still runs
             Log.w(TAG, "place", e)
         }
@@ -407,20 +362,17 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         art = null
         artSmall = null
         covers.queue.clear() // Only the current request may wait behind the one already running.
-        if (url == null || down) return
-        try {
-            covers.execute {
-                if (synchronized(lock) { down || artUrl != url }) return@execute
-                val picture = if (own) localCover(context, url, COVER_SIDE) else cover(url)
-                val small = picture?.let(::thumbnail)
-                val current = synchronized(lock) { (!down && artUrl == url).also { if (it) { art = picture; artSmall = small } } }
-                if (current && picture != null) changed()
-            }
-        } catch (e: RejectedExecutionException) { // Shut down: no cover.
+        if (url == null) return
+        covers.execute {
+            if (synchronized(lock) { artUrl != url }) return@execute
+            val picture = if (own) localCover(context, url, COVER_SIDE) else cover(url)
+            val small = picture?.let(::thumbnail)
+            val current = synchronized(lock) { (artUrl == url).also { if (it) { art = picture; artSmall = small } } }
+            if (current && picture != null) changed()
         }
     }
 
-    fun set(uri: String, meta: String) = inTurn(Unit) { setNow(uri, meta) }
+    fun set(uri: String, meta: String) = inTurn { setNow(uri, meta) }
 
     private fun setNow(uri: String, meta: String) {
         halt()
@@ -435,7 +387,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     }
 
     /** False when there is nothing to play or Android refuses audio focus. */
-    fun play(): Boolean = inTurn(false) { playNow() }
+    fun play(): Boolean = inTurn { playNow() }
 
     private fun playNow(): Boolean {
         val started = synchronized(lock) {
@@ -451,7 +403,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 w.resume()
             } else {
                 state = PlayState.LOADING
-                // Where the track was when the room went off, once; else where a long one was left.
+                // The place kept for this track, once; else where a long one was left.
                 val at = if (restUri == uri) restMs else places.get(uri)
                 restUri = ""
                 restMs = 0
@@ -463,7 +415,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         return started
     }
 
-    fun pause() = inTurn(Unit) { pauseNow() }
+    fun pause() = inTurn { pauseNow() }
 
     private fun pauseNow() {
         synchronized(lock) { worker?.pause() }
@@ -476,7 +428,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         if (synchronized(lock) { worker?.reread() } == true) changed()
     }
 
-    fun stop() = inTurn(Unit) { stopNow() }
+    fun stop() = inTurn { stopNow() }
 
     private fun stopNow() {
         halt()
@@ -541,7 +493,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     }
 
     /** False when nothing is loaded and there is nothing a Play would start. */
-    fun seek(ms: Long): Boolean = inTurn(false) { seekNow(ms) }
+    fun seek(ms: Long): Boolean = inTurn { seekNow(ms) }
 
     /** Relative to the track that is current in this turn, including any pending seek. */
     fun quickSkip(seconds: Int) = soon {
@@ -555,7 +507,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         synchronized(lock) {
             worker?.let { return it.seek(ms) }
             if (playable(uri) == null) return false
-            restUri = uri // Stopped: the place the next Play starts from, kept as one over a Turn off is
+            restUri = uri // Stopped: the place the next Play starts from, kept as one over the app's end is
             restMs = ms
         }
         keep()
@@ -567,7 +519,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
      * To another track of the queue: place [place], or with [by] the next (1) or the one before (-1) in play
      * order. It plays at once when a track was playing. False when the queue isn't what plays or has no such track.
      */
-    fun jump(place: Int, by: Int = 0): Boolean = inTurn(false) { jumpNow(place, by) }
+    fun jump(place: Int, by: Int = 0): Boolean = inTurn { jumpNow(place, by) }
 
     private fun jumpNow(place: Int, by: Int): Boolean {
         val active = synchronized(lock) {
@@ -588,7 +540,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     fun has(by: Int) = synchronized(lock) { queued && queue.step(by) != 0 }
 
     /** Adds to the queue at place [at] (0: its end); the place the first one took, 0 for more than the queue takes. */
-    fun add(items: List<Item>, at: Int): Int = inTurn(0) {
+    fun add(items: List<Item>, at: Int): Int = inTurn {
         synchronized(lock) { queue.add(items, at).also { sync() } }.also {
             keep()
             changed()
@@ -596,7 +548,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     }
 
     /** False for a place the queue hasn't got. The track that plays stops when it is the one removed. */
-    fun remove(place: Int): Boolean = inTurn(false) { removeNow(place) }
+    fun remove(place: Int): Boolean = inTurn { removeNow(place) }
 
     private fun removeNow(place: Int): Boolean {
         val playing = synchronized(lock) { queued && place == queue.index && worker != null }
@@ -607,7 +559,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         }
     }
 
-    fun clear() = inTurn(Unit) { clearNow() }
+    fun clear() = inTurn { clearNow() }
 
     private fun clearNow() {
         if (queued) halt()
@@ -618,8 +570,6 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         keep()
         changed()
     }
-
-    val queueSize get() = synchronized(lock) { queue.size }
 
     /** The queue's tracks in their places, as they are now, and its version: for the screen's list of them. */
     val queueTracks get() = synchronized(lock) { queue.all() }
@@ -638,7 +588,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     /** Sonos's names for shuffle and repeat together. */
     var mode: String
         get() = synchronized(lock) { playMode(queue.shuffle, queue.repeat) }
-        set(m) = inTurn(Unit) {
+        set(m) = inTurn {
             synchronized(lock) {
                 queue.shuffle = m.startsWith("SHUFFLE")
                 queue.repeat = when (m) {
@@ -839,7 +789,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         // their own times.
         private var landUs = -1L // After a seek: the time of the place sought to, until the first sample from there
         private var shiftUs = 0L // Added to an MP3's sample times since the last seek
-        private var skippedMs = 0.0 // How much of the track's first has been dropped for the place a Turn on kept
+        private var skippedMs = 0.0 // How much of the track's first has been dropped for a kept place
         private var skippedBlocks = 0 // And in how many pieces
         @Volatile
         private var startSought = false // The track was sought to that place and no sound has come of it yet
@@ -847,6 +797,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private var first = true // Nothing of this track has gone to the output yet
         private var held = ByteArray(1 shl 16) // Sample bytes the parser has handed over, up to the sample's end
         private var heldSize = 0
+        private val passed by lazy { ByteArray(4096) } // Where another track's bytes go
         private var direct = ByteBuffer.allocateDirect(1 shl 16).order(ByteOrder.nativeOrder())
         private var packed = ByteBuffer.allocateDirect(1 shl 16)
         private val info = MediaCodec.BufferInfo()
@@ -872,9 +823,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 var left = input.length.toInt()
                 if (i == track && heldSize + left > held.size) held = held.copyOf(maxOf(held.size * 2, heldSize + left))
                 while (left > 0) {
-                    // Another track's bytes are read too, over what is free: the parser wants them taken.
-                    val at = if (i == track) heldSize else 0
-                    val n = input.read(held, at, if (i == track) left else minOf(left, held.size))
+                    // Another track's bytes are read too, the parser wants them taken, but not over what is held.
+                    val n = if (i == track) input.read(held, heldSize, left) else input.read(passed, 0, minOf(left, passed.size))
                     if (n < 0) break
                     if (i == track) heldSize += n
                     left -= n
@@ -1209,7 +1159,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             var offset = from
             var size = length
             if (first && startAt > 0) {
-                // A Turn on's place: the first of the track isn't heard. It is read and dropped, as far as a few frames
+                // A kept place: the first of the track isn't heard. It is read and dropped, as far as a few frames
                 // in, so the parser is where it is mid-track (a seek right after the first frame leaves it with bytes
                 // of the frame before it, and it stops on "malformed"), and then the track is sought to where it was,
                 // as for any seek, and plays from there.
@@ -1694,7 +1644,10 @@ internal class HttpSource(private val url: String, capacity: Int) : Source {
                         c.setRequestProperty("Accept-Encoding", "identity") // As it is: a packed reply's length isn't the file's
                         if (place > 0) c.setRequestProperty("Range", "bytes=$place-")
                         val code = c.responseCode
-                        val total = streamSize(code, c.getHeaderField("Content-Range"), c.contentLengthLong, place)
+                        // A server that sends the whole file when asked for it from a place: read up to there and let
+                        // go. Not for one of no known size, as a station: its start doesn't come again.
+                        val whole = code == HttpURLConnection.HTTP_OK && place > 0 && synchronized(lock) { size >= 0 }
+                        val total = streamSize(code, c.getHeaderField("Content-Range"), c.contentLengthLong, if (whole) 0 else place)
                         synchronized(lock) {
                             if (mine != turn || closed) return
                             if (size >= 0 && total >= 0 && size != total) throw IOException("Stream size changed")
@@ -1704,7 +1657,7 @@ internal class HttpSource(private val url: String, capacity: Int) : Source {
                             answered = true
                             lock.notifyAll()
                         }
-                        stream = c.inputStream
+                        stream = c.inputStream.also { if (whole) it.skipNBytes(place) }
                     }
                     val n = stream!!.read(chunk)
                     synchronized(lock) {

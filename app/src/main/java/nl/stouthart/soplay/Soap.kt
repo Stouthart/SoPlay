@@ -205,12 +205,25 @@ fun callOf(method: String, path: String, soapAction: String?, body: String, loca
 /** What a plain GET is answered with: the bytes and their kind, as text/xml or image/jpeg. */
 class Document(val bytes: ByteArray, val type: String)
 
+private val IPV4_HOST = Regex("""\d{1,3}(\.\d{1,3}){3}(:\d+)?""")
+
 /**
- * Answers commands on [PORT], one connection each, from the local network only, [MAX_COMMANDS] at a time and each
- * within [COMMAND_SECONDS]: a caller past either is hung up on. And a plain GET for a document
- * ([page]: what a path has, or null).
+ * Whether a request's Host is an address, an IPv6 one in brackets: a web page that has a name of its own point at
+ * this device (DNS rebinding) sends that name. None at all comes from no browser.
  */
-class Server(private val page: (String) -> Document?, private val handle: (Call) -> Reply) {
+internal fun addressed(host: String?) = host.isNullOrEmpty() || host.startsWith("[") || IPV4_HOST.matches(host)
+
+/**
+ * Answers commands on [PORT], one connection each, from the local network only and not to this device's addresses
+ * that are [shut], [MAX_COMMANDS] at a time and each within [COMMAND_SECONDS]: a caller past either is hung up on, as
+ * is one that asks for this device by a name ([addressed]). And a plain GET for a document ([page]: what a path has,
+ * or null).
+ */
+class Server(
+    private val shut: (InetAddress) -> Boolean,
+    private val page: (String) -> Document?,
+    private val handle: (Call) -> Reply,
+) {
     private var binding: Binding? = null
 
     private class Binding(val socket: ServerSocket) {
@@ -242,7 +255,7 @@ class Server(private val page: (String) -> Document?, private val handle: (Call)
                     if (!s.isClosed) Log.w(TAG, "accept command", e)
                     break
                 }
-                if (!local(client.inetAddress)) {
+                if (!local(client.inetAddress) || shut(client.localAddress)) {
                     client.close()
                     continue
                 }
@@ -290,6 +303,7 @@ class Server(private val page: (String) -> Document?, private val handle: (Call)
                 val request = lines[0].split(' ')
                 if (request.size != 3) return
                 val headers = lines.drop(1).associate { l -> l.substringBefore(':').trim().lowercase() to l.substringAfter(':', "").trim() }
+                if (!addressed(headers["host"])) return
                 val length = headers["content-length"]?.let { value -> value.toIntOrNull() ?: return } ?: 0
                 if (length !in 0..MAX_BODY) return
                 val bytes = input.readNBytes(length)

@@ -1,12 +1,12 @@
 <resources>
-    <!-- The Studio palette (light), after VS Code's Light 2026; values-night has the dark one. White and grey
+    <!-- The Studio palette (light), after VS Code's Light 2026; values-night has the dark one. White and gray
          surfaces, neutral text, one blue accent: fills (buttons, the Play circle, pills, bars, sliders) take
          accent, text and line icons accent_text; a chosen segment a wash of it (chosen), with an accent edge and
-         text. Every text colour is at least 4.5:1 on what it sits on (the lowest: success on a panel, 4.5); fills
+         text. Every text color is at least 4.5:1 on what it sits on (the lowest: success on a panel, 4.5); fills
          and icons at least 3:1. -->
     <color name="bg">#FFFFFFFF</color>
     <color name="card">#FFFAFAFD</color>
-    <color name="panel">#FFF0F0F3</color> <!-- Rows and panels: grey, set apart from the cards. -->
+    <color name="panel">#FFF0F0F3</color> <!-- Rows and panels: gray, set apart from the cards. -->
     <color name="divider">#FFE2E2E5</color>
     <color name="text">#FF202020</color>
     <color name="text2">#FF606060</color>
@@ -18,5 +18,5 @@
     <color name="warning">#FFAD0707</color>
     <color name="success">#FF2E7D32</color>
     <color name="glass">#B8FFFFFF</color> <!-- bg at 72%: the wash over a frosted head and mini player. -->
-    <color name="icon_bg">#FF232426</color> <!-- The launcher icon's dark grey, in both themes. -->
+    <color name="icon_bg">#FF232426</color> <!-- The launcher icon's dark gray, in both themes. -->
 </resources>

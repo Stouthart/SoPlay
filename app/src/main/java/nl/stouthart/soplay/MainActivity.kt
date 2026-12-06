@@ -2,6 +2,7 @@ package nl.stouthart.soplay
 
 import android.Manifest.permission.ACCESS_LOCAL_NETWORK
 import android.Manifest.permission.READ_MEDIA_AUDIO
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Intent
@@ -9,7 +10,6 @@ import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -117,6 +117,11 @@ class MainActivity : Activity() {
         app.read() // What Android's index has by now
         app.closed = false // A room that a swipe away shut is up again
         app.sync() // The room, if it is on, from the first time the screen shows; and this screen
+        // A room already on may lack the local network, as after an upgrade to Android 17, with no tap to ask for it
+        if (Room.get(this) && !app.networkAllowed && !app.networkAsked) {
+            app.networkAsked = true
+            askNetwork()
+        }
         main.post(ticker)
     }
 
@@ -302,11 +307,11 @@ class MainActivity : Activity() {
         stack.last().tick()
     }
 
-    /** The Wi-Fi's own IPv4 address, or none. */
+    /** The Wi-Fi's own IPv4 address, or none: not one of mobile data, where the room doesn't answer. */
     fun address(): String? {
         val c = getSystemService(ConnectivityManager::class.java)
         return c.getLinkProperties(c.activeNetwork)?.linkAddresses?.map { it.address }
-            ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
+            ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress && !c.mobile(it) }?.hostAddress
     }
 
     /** Asks for the device's music. */
@@ -316,13 +321,10 @@ class MainActivity : Activity() {
      * Turns the Sonos room on. Android 17 keeps an app off the local network until its user allows it, and nothing
      * would reach the room: that is asked first, and the room is on once it is given.
      */
-    fun roomOn() {
-        if (Build.VERSION.SDK_INT >= 37 && checkSelfPermission(ACCESS_LOCAL_NETWORK) != PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(ACCESS_LOCAL_NETWORK), ASK_NETWORK)
-        } else {
-            room(true)
-        }
-    }
+    fun roomOn() = if (app.networkAllowed) room(true) else askNetwork()
+
+    @SuppressLint("InlinedApi") // Reached without the network allowed alone, so on Android 17 or later
+    private fun askNetwork() = requestPermissions(arrayOf(ACCESS_LOCAL_NETWORK), ASK_NETWORK)
 
     fun room(on: Boolean) {
         refused = false

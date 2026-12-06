@@ -1,4 +1,4 @@
-<!-- The launcher icon's ground: a diagonal gradient in dark greys around icon_bg, the same in light and dark mode. -->
+<!-- The launcher icon's ground: a diagonal gradient in dark grays around icon_bg, the same in light and dark mode. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"

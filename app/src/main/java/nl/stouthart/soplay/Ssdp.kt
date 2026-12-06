@@ -20,9 +20,10 @@ fun searchedFor(text: String): Boolean {
 
 /**
  * Answers a search of the local network (SSDP) for this app's own kind of device and no other, so only a controller
- * that asks for it finds it. [answer]: the reply's text for this device's address as the asker reaches it.
+ * that asks for it finds it. It listens on the networks there are as it starts, and answers none through an address of
+ * this device that is [shut]. [answer]: the reply's text for this device's address as the asker reaches it.
  */
-class Ssdp(private val answer: (local: String) -> String) {
+class Ssdp(private val shut: (InetAddress) -> Boolean, private val answer: (local: String) -> String) {
     private var socket: MulticastSocket? = null
 
     fun start() {
@@ -40,7 +41,7 @@ class Ssdp(private val answer: (local: String) -> String) {
                 for (n in NetworkInterface.getNetworkInterfaces()) {
                     // The Wi-Fi: up, and with an address of the local network.
                     if (!n.isUp || n.isLoopback || !n.supportsMulticast()) continue
-                    if (n.inetAddresses.asSequence().none { it is Inet4Address && it.isSiteLocalAddress }) continue
+                    if (n.inetAddresses.asSequence().none { it is Inet4Address && it.isSiteLocalAddress && !shut(it) }) continue
                     try {
                         s.joinGroup(group, n)
                     } catch (e: Exception) {
@@ -56,6 +57,7 @@ class Ssdp(private val answer: (local: String) -> String) {
                     try {
                         DatagramSocket().use { reply ->
                             reply.connect(asked.address, asked.port) // Also tells which of this device's addresses it sees
+                            if (shut(reply.localAddress)) return@use
                             val text = answer(reply.localAddress.hostAddress.orEmpty()).toByteArray()
                             reply.send(DatagramPacket(text, text.size))
                         }

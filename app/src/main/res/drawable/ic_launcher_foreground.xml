@@ -1,5 +1,5 @@
-<!-- Material Icons "speaker" (Apache 2.0) at 2.1x (50dp) in a 108dp adaptive icon, its cone's centre in the accent
-     blue. The centre doesn't touch the body, so the themed (single-colour) icon keeps both. -->
+<!-- Material Icons "speaker" (Apache 2.0) at 2.1x (50dp) in a 108dp adaptive icon, its cone's center in the accent
+     blue. The center doesn't touch the body, so the themed (single-color) icon keeps both. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"

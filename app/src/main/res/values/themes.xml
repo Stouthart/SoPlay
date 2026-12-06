@@ -80,7 +80,7 @@
         <item name="android:textSize">14sp</item> <!-- At most: Settings shrinks Appearance's three when one doesn't fit. -->
     </style>
 
-    <!-- A round icon button: 40dp, its 22dp glyph on the panel's grey. -->
+    <!-- A round icon button: 40dp, its 22dp glyph on the panel's gray. -->
     <style name="Icon">
         <item name="android:layout_width">40dp</item>
         <item name="android:layout_height">40dp</item>
@@ -112,7 +112,7 @@
         <item name="android:src">@drawable/ic_replay</item>
     </style>
 
-    <!-- Two digits within the 22dp arrow's circle, whose centre is 1dp below the button's. In dp: it stays in it. -->
+    <!-- Two digits within the 22dp arrow's circle, whose center is 1dp below the button's. In dp: it stays in it. -->
     <style name="SkipStep">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">match_parent</item>
@@ -141,7 +141,7 @@
         <item name="android:textSize">15sp</item>
     </style>
 
-    <!-- The small grey line under a name, and a time: one line, in a line's room of 19sp. -->
+    <!-- The small gray line under a name, and a time: one line, in a line's room of 19sp. -->
     <style name="Meta">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
@@ -185,7 +185,7 @@
         <item name="android:verticalSpacing">16dp</item>
     </style>
 
-    <!-- A text button on the panel's grey, as the head's Clear and a question's Cancel. -->
+    <!-- A text button on the panel's gray, as the head's Clear and a question's Cancel. -->
     <style name="Pill">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">40dp</item>

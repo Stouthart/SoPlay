@@ -187,6 +187,17 @@ class LibraryTest {
     }
 
     @Test
+    fun anArtistInTwoSpellingsIsOne() {
+        val l = library(
+            track(1, "a", 1, artist = "Some Band", year = 2001),
+            track(2, "b", 2, artist = "SOME BAND", year = 1999),
+            track(3, "c", 3, artist = "Other"),
+        )
+        assertEquals(listOf("Other", "SOME BAND"), l.artists.map { it.name })
+        assertEquals(listOf(2L, 1L), l.artists[1].albums.map { it.id }) // Both, by year
+    }
+
+    @Test
     fun albumsOfOneTitleAndArtistAreOneAlbum() {
         // As Android's index has them for files in two folders: two album numbers, one name.
         val l = library(

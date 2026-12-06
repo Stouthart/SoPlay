@@ -1,4 +1,4 @@
-<!-- A long list's handle: a grey bar at the list's edge, in the accent while a finger holds it. -->
+<!-- A long list's handle: a gray bar at the list's edge, in the accent while a finger holds it. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_pressed="true">
         <inset android:insetLeft="4dp" android:insetRight="2dp">

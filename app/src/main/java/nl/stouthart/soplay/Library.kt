@@ -197,8 +197,8 @@ class Library(
          * is the one its files name for it; without that, the tracks' own when they agree, else [various].
          *
          * Android's index keeps an album apart for each folder its files are in, where they name no artist for it:
-         * here the albums of one title and one artist are one album. A genre's name written in more than one way,
-         * as "Podcast" and "podcast", is one genre, under the first of those names. [playlists] go by name.
+         * here the albums of one title and one artist are one album. A genre's or an artist's name written in more
+         * than one way, as "Podcast" and "podcast", is one, under the first of those names. [playlists] go by name.
          */
         fun of(
             folder: Folder, tracks: List<Track>, order: Comparator<String>, various: String, playlists: List<Playlist> = emptyList(),
@@ -214,8 +214,7 @@ class Library(
                 .map { parts -> parts.singleOrNull() ?: album(parts.minOf { it.id }, parts.flatMap { it.tracks }) }
                 .sortedWith(compareBy<Album, String>(order) { it.title }.thenBy(order) { it.artist })
             val byYear = compareBy<Album> { it.year }.thenBy(order) { it.title }
-            val artists = albums.groupBy { it.artist }.map { (name, of) -> Artist(name, of.sortedWith(byYear)) }
-                .sortedWith(compareBy(order) { it.name })
+            val artists = albums.same(order) { it.artist }.map { of -> Artist(of.minOf { it.artist }, of.sortedWith(byYear)) }
             val songs = tracks.sortedWith(compareBy<Track, String>(order) { it.title }.thenBy(order) { it.artist }.thenBy(order) { it.album })
             val genres = songs.same(order) { it.genre }.map { of -> Genre(of.minOf { it.genre }, of) } // In [order], as its map is
             val named = playlists.sortedWith(compareBy<Playlist, String>(order) { it.name }.thenBy { it.path })

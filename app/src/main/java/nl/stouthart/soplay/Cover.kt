@@ -14,7 +14,9 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** The most bytes of a cover that are read: a cover is a few hundred KB at most, and what is bigger isn't one. */
 private const val COVER_MAX_BYTES = 4 shl 20
@@ -90,7 +92,8 @@ private const val LIST_BYTES = 48 shl 20 // What the lists' covers may take toge
 
 /**
  * The covers the lists show, one for an album and one for a track of the queue: read on threads of their own, a few
- * at a time, and kept while memory has room, so a list scrolled back has them at once. All else on the main thread.
+ * at a time, the one asked for last first, so after a fast scroll the rows in sight don't wait for those passed; and
+ * kept while memory has room, so a list scrolled back has them at once. All else on the main thread.
  */
 class Covers(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
@@ -98,8 +101,20 @@ class Covers(private val context: Context) {
         override fun sizeOf(key: Long, picture: Bitmap) = picture.byteCount
     }
     private val none = HashSet<Long>() // Those found to have no cover
-    private val waiting = HashMap<Long, ArrayList<ImageView>>() // The views a cover, being read, is for
-    private val readers = Executors.newFixedThreadPool(2) { work ->
+    private val old = HashSet<Long>() // Those kept from before the library was read again: to be read once more
+    /** A cover being read: the views it is for, each once, from whose [tracks], and the [work] that reads it. */
+    private class Reading(var tracks: () -> List<Long>) {
+        val views = HashSet<ImageView>()
+        lateinit var work: Runnable
+    }
+
+    private val waiting = HashMap<Long, Reading>() // The covers being read, or waiting to be
+    private val readers = ThreadPoolExecutor(
+        2, 2, 0, TimeUnit.SECONDS,
+        object : LinkedBlockingDeque<Runnable>() {
+            override fun offer(e: Runnable) = offerFirst(e) // The latest goes first
+        },
+    ) { work ->
         Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); work.run() }, "covers").apply { isDaemon = true }
     }
 
@@ -114,38 +129,58 @@ class Covers(private val context: Context) {
 
     /**
      * Shows in [view] the cover kept as [key], the first that one of [tracks] has, at most [side] pixels a side; the
-     * note stands there while it comes, and stays where there is none. A view that shows another by the time it has
-     * come is left alone.
+     * note stands there while it comes, and stays where there is none. One kept from before the library was read
+     * again shows at once, and is read once more behind it. A view that shows another by the time it has come is left
+     * alone.
      */
     private fun show(view: ImageView, key: Long, side: Int, tracks: () -> List<Long>) {
         view.tag = key
         val have = kept.get(key)
-        if (have != null) {
-            view.setImageBitmap(have)
+        if (have != null) view.setImageBitmap(have) else view.setImageResource(R.drawable.cover_none)
+        waiting[key]?.let { // Asked for already: this view gets it too, and it is the latest asked for again
+            it.tracks = tracks
+            it.views.add(view)
+            if (readers.remove(it.work)) readers.execute(it.work)
             return
         }
-        view.setImageResource(R.drawable.cover_none)
-        if (key in none) return
-        waiting[key]?.let { // Being read already: this view gets it too
-            it.add(view)
-            return
-        }
-        waiting[key] = arrayListOf(view)
-        val from = tracks()
-        readers.execute {
+        val again = old.remove(key)
+        if (!again && (have != null || key in none)) return
+        val reading = Reading(tracks)
+        reading.views.add(view)
+        waiting[key] = reading
+        read(key, side, reading)
+    }
+
+    /** Reads [reading]'s cover, and once more where the library was read again meanwhile. */
+    private fun read(key: Long, side: Int, reading: Reading) {
+        val from = reading.tracks()
+        reading.work = Runnable {
             val picture = from.firstNotNullOfOrNull { localCover(context, trackUri(it), side) }
             main.post {
-                val views = waiting.remove(key).orEmpty()
+                if (old.remove(key)) {
+                    read(key, side, reading)
+                    return@post
+                }
+                waiting.remove(key)
                 if (picture == null) {
                     none.add(key)
+                    kept.remove(key)
                 } else {
+                    none.remove(key)
                     kept.put(key, picture)
-                    for (v in views) if (v.tag == key) v.setImageBitmap(picture)
+                }
+                for (v in reading.views) if (v.tag == key) {
+                    if (picture != null) v.setImageBitmap(picture) else v.setImageResource(R.drawable.cover_none)
                 }
             }
         }
+        readers.execute(reading.work)
     }
 
-    /** Forgets which have none: the library was read again, and a file may have got one. */
-    fun again() = none.clear()
+    /** The library was read again, and a file may have got a cover, or another one: one being read now too. */
+    fun again() {
+        none.clear()
+        old.addAll(kept.snapshot().keys)
+        old.addAll(waiting.keys)
+    }
 }

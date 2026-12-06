@@ -1,4 +1,4 @@
-<!-- A round icon button, as Previous and Next: the panel's grey under the glyph, with the theme's touch feedback. -->
+<!-- A round icon button, as Previous and Next: the panel's gray under the glyph, with the theme's touch feedback. -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
     android:color="?android:attr/colorControlHighlight">
     <item>

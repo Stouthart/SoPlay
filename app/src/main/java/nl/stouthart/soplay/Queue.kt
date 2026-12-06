@@ -16,13 +16,14 @@ class Item(val uri: String, val meta: String)
 
 /**
  * The queue, as a controller sees a speaker's: tracks at places 1 to size, the one that plays, and the order they
- * follow each other in. In memory, and written out and read back by the player ([save], [load]), which keeps it over
- * a turn off. Not safe to share between threads: the player guards it.
+ * follow each other in. In memory, and written out and read back by the player ([save], [load]), which keeps it for
+ * the app's next start. Not safe to share between threads: the player guards it.
  */
 class Queue {
     private val items = ArrayList<Item>()
 
-    // The places in the order they play: 1..size, or with shuffle on a draw that starts at the current one.
+    // The places in the order they play: 1..size, or with shuffle on a draw. A draw is made from the current one, when
+    // shuffle goes on or a track is picked, and stays as tracks come and go: what has played doesn't come again.
     private var order: List<Int> = emptyList()
 
     /** The place of the track that plays or would play; 0 in an empty queue. */
@@ -64,17 +65,29 @@ class Queue {
         items.addAll(first - 1, added)
         if (index >= first) index += added.size
         if (index == 0 && items.isNotEmpty()) index = 1
-        changed()
+        version++
+        if (shuffle && order.isNotEmpty()) mix(first, added.size) else reorder()
         return first
     }
 
-    /** False for a place the queue hasn't got. Takes the playing track's place away too: what follows moves up. */
+    /**
+     * False for a place the queue hasn't got. Takes the playing track's place away too: what follows moves up, and
+     * with shuffle on the one that follows in the draw is the current one then, or the one before at its end.
+     */
     fun remove(place: Int): Boolean {
         if (place !in 1..items.size) return false
+        val drawn = order.indexOf(place)
+        val current = index == place
         items.removeAt(place - 1)
-        if (index > place || index > items.size) index--
-        if (index == 0 && items.isNotEmpty()) index = 1
-        changed()
+        version++
+        if (shuffle) {
+            order = order.filter { it != place }.map { if (it > place) it - 1 else it }
+            if (current) index = order.getOrNull(drawn) ?: order.lastOrNull() ?: 0 else if (index > place) index--
+        } else {
+            if (index > place || index > items.size) index--
+            if (index == 0 && items.isNotEmpty()) index = 1
+            reorder()
+        }
         return true
     }
 
@@ -175,6 +188,15 @@ class Queue {
     private fun reorder() {
         val places = (1..items.size).toList()
         order = if (!shuffle) places else listOf(index).filter { it > 0 } + places.filter { it != index }.shuffled()
+    }
+
+    /** The draw after [count] tracks came in at place [first]: those it had keep their order, and the new ones go
+     * anywhere among those still to come. */
+    private fun mix(first: Int, count: Int) {
+        val drawn = order.mapTo(ArrayList(items.size)) { if (it >= first) it + count else it }
+        val ahead = drawn.indexOf(index) + 1
+        for (place in first until first + count) drawn.add((ahead..drawn.size).random(), place)
+        order = drawn
     }
 
     companion object {
