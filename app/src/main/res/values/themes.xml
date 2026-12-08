@@ -80,6 +80,19 @@
         <item name="android:textSize">14sp</item> <!-- At most: Settings shrinks Appearance's three when one doesn't fit. -->
     </style>
 
+    <!-- A tab under a page's head (Tabs): its name, and under it the room of the chosen one's line. No ripple under the
+         finger: the line and the list say what was tapped. -->
+    <style name="Tab">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">44dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:paddingHorizontal">10dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
     <!-- A round icon button: 40dp, its 22dp glyph on the panel's gray. -->
     <style name="Icon">
         <item name="android:layout_width">40dp</item>

@@ -172,17 +172,15 @@ abstract class Page(protected val a: MainActivity, layout: Int, val key: String)
     }
 
     /**
-     * The library's choices under the head of a page opened from it, as Deck keeps its sources: the one the page was
-     * reached through is marked, and a tap on any of them goes to that list, the pill sliding there first. What scrolls
-     * here, [under], starts below them.
+     * The library's tabs under the head of a page opened from it, as Deck keeps its sources: the one the page was
+     * reached through is marked, and a tap on any of them goes to that list. What scrolls here, [under], starts below
+     * them.
      */
-    protected fun chips(under: View) {
-        val kinds: Choices = find(R.id.kind)
+    protected fun tabs(under: View) {
+        val kinds: Tabs = find(R.id.kind)
         (kinds.parent as View).shown = true
         kinds.choose(a.libraryKind)
-        for (i in 0 until kinds.childCount) kinds.getChildAt(i).setOnClickListener {
-            kinds.choose(i, slide = true) { if (view.isAttachedToWindow) a.toLibrary(i) } // Not after Back meanwhile
-        }
+        for (i in 0 until kinds.childCount) kinds.getChildAt(i).setOnClickListener { a.toLibrary(i) }
         val top = a.resources.getDimensionPixelSize(R.dimen.under_library_head)
         under.setPadding(under.paddingLeft, top, under.paddingRight, under.paddingBottom)
     }
@@ -353,8 +351,8 @@ private fun Album.year() = if (year > 0) year.toString() else ""
  */
 class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
     private val prefs = a.getSharedPreferences("library", Context.MODE_PRIVATE)
-    private val kinds: Choices = find(R.id.kind)
-    private val bar = kinds.parent as View // The choices' row, which scrolls sideways where it must
+    private val kinds: Tabs = find(R.id.kind)
+    private val bar = kinds.parent as View // The tabs' row, which scrolls sideways where it must
     private val tiles: GridView = find(R.id.tiles)
     private val rows: ListView = find(R.id.rows)
     private val list = rows.parent as View
@@ -374,18 +372,18 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
         scrolls(rows)
         for (i in 0 until kinds.childCount) kinds.getChildAt(i).setOnClickListener {
             if (i == kinds.chosen) return@setOnClickListener
-            choose(i, slide = true)
+            choose(i)
             show()
         }
         kinds.choose(kind)
     }
 
     /** The list [to] from now on; one that shows already stays where it was scrolled to. */
-    fun choose(to: Int, slide: Boolean = false) {
+    fun choose(to: Int) {
         if (to == kind) return
         kind = to
         prefs.edit().putInt("kind", to).apply()
-        kinds.choose(to, slide)
+        kinds.choose(to)
         heading(name)
         filled = null
     }
@@ -458,7 +456,7 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
         bar.shown = true
         tiles.shown = kind == 0
         list.shown = kind != 0 && !none
-        if (none) { // Said in the list's place, with the choices left to go back by
+        if (none) { // Said in the list's place, with the tabs left to go back by
             emptyText.text = a.getString(R.string.no_playlists, library.folder.name)
             emptyAction.shown = false
             return
@@ -518,7 +516,7 @@ class AlbumsPage(a: MainActivity, private val artist: Artist) : Page(a, R.layout
         action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
         tiles.fill(a, artist.albums) { it.year() }
         scrolls(tiles)
-        chips(tiles)
+        tabs(tiles)
     }
 
     override fun show() {
@@ -538,7 +536,7 @@ abstract class TracksPage(a: MainActivity, key: String, title: String, tracks: L
         action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
         val list: ListView = find(R.id.rows)
         scrolls(list)
-        chips(list)
+        tabs(list)
         rows = list.fill(a, tracks)
     }
 
@@ -616,7 +614,7 @@ class AlbumPage(a: MainActivity, private val album: Album) : Page(a, R.layout.pa
         }
         val list: ListView = find(R.id.rows)
         scrolls(list)
-        chips(list)
+        tabs(list)
         list.adapter = rows
         list.setOnItemClickListener { _, _, i, _ -> a.player.playList(album.tracks, lines[i] + 1) }
     }
@@ -759,8 +757,10 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         val ms = p.lengthMs()
         skipBack.able(ms > 0) // Nothing to skip in, as with a stream
         skipOn.able(ms > 0)
-        seek.shown = ms > 0
-        times.shown = ms > 0
+        // Their room stays when there is no length, as for a stream or a track that failed: the line above the controls
+        // then keeps the gap it has over a bar, and the controls stay where they stand for the next track.
+        seek.visibility = if (ms > 0) View.VISIBLE else View.INVISIBLE
+        times.visibility = seek.visibility
         if (ms > 0) {
             seek.max = ms.toInt()
             length.text = time(ms)
@@ -777,14 +777,15 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
     /**
      * "FLAC 44.1 kHz 16-bit", in green for a lossless format; "MP3 320 kb/s 44.1 kHz" for one that isn't, where the
      * track's description tells its bit rate: a depth there is only what the decoder puts out. Or that the track
-     * loads, or couldn't be played.
+     * loads, or couldn't be played, and why where the error told.
      */
     private fun format(p: Player) {
         val f = p.playing
+        val failure = p.failure
         format.shown = true
         when {
-            p.failed -> {
-                format.text = a.getString(R.string.failed)
+            failure != null -> {
+                format.text = failure.say(a)
                 format.setTextColor(a.getColor(R.color.warning))
             }
             f != null -> {

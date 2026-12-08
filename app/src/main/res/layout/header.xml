@@ -3,7 +3,7 @@
      the middle of a button's 40dp and 8dp from the trail (the level above and its ›, where the screen has room, the
      page's name, and the count of what it lists, where it counts that), and the page's buttons at the end where it has
      them; 40dp buttons with 10dp above and below, as the row of them is everywhere, and a line under it all. The first
-     page and the pages opened from it have the library's choices under their row. Now Playing, the queue and Settings
+     page and the pages opened from it have the library's tabs under their row. Now Playing, the queue and Settings
      end on a ✕. -->
 <nl.stouthart.soplay.Glass xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -113,42 +113,43 @@
     </LinearLayout>
 
     <!-- The library's, and its pages': albums as tiles, or the artists, genres, songs or playlists as a list. Where the
-         screen has no room for the five names, the row scrolls sideways, to the edges of the screen. -->
+         screen has no room for the five names, the row scrolls sideways, to the edges of the screen. It takes the 10dp
+         under the row of buttons, as the tabs have their own room above their names, and its line stands on the head's. -->
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginBottom="10dp"
+        android:layout_marginTop="-10dp"
         android:clipToPadding="false"
         android:overScrollMode="ifContentScrolls"
         android:paddingHorizontal="16dp"
         android:scrollbars="none"
         android:visibility="gone">
 
-        <nl.stouthart.soplay.Choices
+        <nl.stouthart.soplay.Tabs
             android:id="@+id/kind"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content">
 
             <TextView
-                style="@style/Segment"
+                style="@style/Tab"
                 android:text="@string/albums" />
 
             <TextView
-                style="@style/Segment"
+                style="@style/Tab"
                 android:text="@string/artists" />
 
             <TextView
-                style="@style/Segment"
+                style="@style/Tab"
                 android:text="@string/genres" />
 
             <TextView
-                style="@style/Segment"
+                style="@style/Tab"
                 android:text="@string/songs" />
 
             <TextView
-                style="@style/Segment"
+                style="@style/Tab"
                 android:text="@string/playlists" />
-        </nl.stouthart.soplay.Choices>
+        </nl.stouthart.soplay.Tabs>
     </HorizontalScrollView>
 
     <View

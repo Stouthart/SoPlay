@@ -1,13 +1,19 @@
-<!-- 1.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
 
+## 2.0 - December 2026
+
+- **The library's choices as tabs:** Albums, Artists, Genres, Songs and Playlists under the head are tabs, with a line under the chosen one, and a tap goes there at once, with no slide first; the head is 16 dp lower.
+- **Why a track didn't play:** where Now Playing said only `Couldn't play that`, it now says what the error told: a certificate that doesn't cover the server's address, isn't trusted, has expired or isn't valid yet, a secure connection that failed in another way, a server that can't be found or reached, doesn't answer or answers with an error such as 404, a song that is gone or can't be read, or another app holding the audio. What the error doesn't tell still reads `Couldn't play that`.
+- **Large covers from a controller** show: up to 8 MB, where a picture over 4 MB showed none, and a download that breaks off is tried again.
+
 ## 1.5 - December 2026
 
 - **A quicker change of track** on the direct output: a tap on another track, Next and Previous keep the output open for a track of the same rate, depth and channels, which saves the half second Android takes to free it.
-- **Previous as in UPnP Deck:** from 0:06 on it goes back to the track's start, and at any time where no track comes before it; the media controls and headset keys too.
+- **Previous as in SoDeck:** from 0:06 on it goes back to the track's start, and at any time where no track comes before it; the media controls and headset keys too.
 - **Artists sort past a leading "The",** with their names shown whole.
 
 ## 1.4 - December 2026

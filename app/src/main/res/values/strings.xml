@@ -49,7 +49,7 @@
     <string name="cancel">Cancel</string>
     <string name="clear_all">Clear all</string>
     <string name="remove_from_queue">Remove %1$s from the queue</string> <!-- A queue row's ⊖, for TalkBack -->
-    <string name="empty_queue">The queue is empty.</string>
+    <string name="empty_queue">The queue is empty</string>
     <string name="format">%1$s %2$s %3$d-bit</string> <!-- FLAC 44.1 kHz 16-bit -->
     <string name="format_rated">%1$s %2$d kb/s %3$s</string> <!-- MP3 320 kb/s 44.1 kHz -->
     <string name="format_unrated">%1$s %2$s</string> <!-- AAC 44.1 kHz -->
@@ -62,7 +62,21 @@
         <item quantity="one">%1$d underrun</item>
         <item quantity="other">%1$d underruns</item>
     </plurals>
+    <!-- Now Playing, where a track couldn't be played: the reason when the error told it, else the first line. A
+         %1$s is the server the track is on. -->
     <string name="failed">Couldn\'t play that</string>
+    <string name="failed_audio">Another app holds the audio</string>
+    <string name="failed_certificate_name">Certificate doesn\'t match %1$s</string>
+    <string name="failed_certificate_expired">Certificate of %1$s has expired</string>
+    <string name="failed_certificate_not_yet_valid">Certificate of %1$s isn\'t valid yet</string>
+    <string name="failed_certificate_trust">Certificate of %1$s isn\'t trusted</string>
+    <string name="failed_secure">No secure connection to %1$s</string>
+    <string name="failed_host_unknown">Can\'t find %1$s</string>
+    <string name="failed_host_unreachable">Can\'t connect to %1$s</string>
+    <string name="failed_host_silent">%1$s didn\'t answer</string>
+    <string name="failed_host_status">%1$s answered %2$d</string>
+    <string name="failed_file_missing">The song is gone</string>
+    <string name="failed_file_unreadable">Can\'t read that song</string>
 
     <!-- Settings. -->
     <string name="settings">Settings</string>

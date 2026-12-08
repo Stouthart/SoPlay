@@ -18,33 +18,34 @@ import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** The most bytes of a cover that are read: a cover is a few hundred KB at most, and what is bigger isn't one. */
-private const val COVER_MAX_BYTES = 4 shl 20
+/** The most bytes of a cover that are read: most are a few hundred KB, some are several MB, and what is bigger isn't one. */
+private const val COVER_MAX_BYTES = 8 shl 20
 
 /** The side the cover is kept at, at most: big enough for the media controls, small for memory. */
 const val COVER_SIDE = 512
 
 /**
  * The cover at [address], fetched as a track's own address is and made smaller as it is read; null when it can't be
- * had, isn't a picture or is too big. Blocks: not for the main thread.
+ * had, isn't a picture or is too big. One whose connection fails is asked for again, [tries] times in all, while
+ * [current] still wants it; checked before each attempt. Blocks: not for the main thread.
  */
-fun cover(address: String): Bitmap? = try {
+fun cover(address: String, tries: Int = 3, current: () -> Boolean = { true }): Bitmap? = if (!current()) null else try {
     val c = URL(address).openConnection() as HttpURLConnection
     try {
         c.connectTimeout = 5_000
         c.readTimeout = 10_000
         c.setRequestProperty("Accept-Encoding", "identity")
-        if (c.responseCode != HttpURLConnection.HTTP_OK) {
+        if (c.responseCode != HttpURLConnection.HTTP_OK || c.contentLengthLong > COVER_MAX_BYTES) {
             null
         } else {
-            val bytes = c.inputStream.use { it.readNBytes(COVER_MAX_BYTES) }
-            if (bytes.size >= COVER_MAX_BYTES) null else smaller(bytes)
+            val bytes = c.inputStream.use { it.readNBytes(COVER_MAX_BYTES + 1) } // One byte over tells a cover past the most from one of exactly it
+            if (bytes.size > COVER_MAX_BYTES) null else smaller(bytes)
         }
     } finally {
         c.disconnect()
     }
-} catch (e: java.io.IOException) {
-    null
+} catch (e: IOException) {
+    if (tries > 1) cover(address, tries - 1, current) else null // A speaker may break off a big one
 } catch (e: RuntimeException) { // An address that isn't one.
     null
 }

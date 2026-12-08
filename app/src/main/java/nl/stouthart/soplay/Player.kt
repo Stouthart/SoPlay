@@ -315,10 +315,16 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     var underruns = 0
         private set
 
-    /** The last track couldn't be played. */
+    /**
+     * Why the last track couldn't be played, as far as the error told ([Failure.Kind.UNKNOWN] where it didn't); null
+     * while it can.
+     */
     @Volatile
-    var failed = false
+    var failure: Failure? = null
         private set
+
+    /** The last track couldn't be played. */
+    val failed get() = failure != null
 
     val queued get() = transport == queueUri
 
@@ -368,7 +374,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         if (url == null) return
         covers.execute {
             if (synchronized(lock) { artUrl != url }) return@execute
-            val picture = if (own) localCover(context, url, COVER_SIDE) else cover(url)
+            val picture = if (own) localCover(context, url, COVER_SIDE) else cover(url) { synchronized(lock) { artUrl == url } }
             val small = picture?.let(::thumbnail)
             val current = synchronized(lock) { (artUrl == url).also { if (it) { art = picture; artSmall = small } } }
             if (current && picture != null) changed()
@@ -384,7 +390,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             transportMeta = meta
             sync()
         }
-        failed = false
+        failure = null
         keep()
         changed()
     }
@@ -398,10 +404,10 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             val url = if (w == null) playable(uri) ?: return false else null
             if ((w == null || w.paused) && audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 Log.w(TAG, "audio focus not granted")
-                failed = true
+                failure = Failure(Failure.Kind.AUDIO_BUSY)
                 return@synchronized false
             }
-            failed = false
+            failure = null
             if (w != null) {
                 w.resume()
             } else {
@@ -494,7 +500,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 sync()
             }
         }
-        failed = false
+        failure = null
         keep()
         if (fits) playNow() else changed()
     }
@@ -886,7 +892,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             } catch (e: Exception) {
                 if (!quit) {
                     Log.w(TAG, "playing", e) // The reason as it is: it may name the server, which is what tells why
-                    synchronized(lock) { if (worker === this) failed = true }
+                    synchronized(lock) { if (worker === this) failure = failureOf(e, url) }
                 }
             } finally {
                 release()
@@ -1147,11 +1153,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
          */
         private fun dropped(timeUs: Long, size: Int): Int {
             if (skipToUs < 0) return 0
-            val frame = channels * when (encoding) {
-                AudioFormat.ENCODING_PCM_16BIT -> 2
-                AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
-                else -> 4
-            }
+            val frame = frameBytes(channels, encoding)
             if (frame == 0 || rate == 0) return 0
             val frames = (skipToUs - timeUs) * rate / 1_000_000
             if (frames <= 0) {
@@ -1194,11 +1196,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                         if (seekTo < 0) pendingPositionMs = 0
                     }
                 } else {
-                    val frame = channels * when (encoding) {
-                        AudioFormat.ENCODING_PCM_16BIT -> 2
-                        AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
-                        else -> 4
-                    }
+                    val frame = frameBytes(channels, encoding)
                     if (rate > 0 && frame > 0) skippedMs += length * 1000.0 / (rate.toDouble() * frame)
                     skippedBlocks++
                     if (skippedMs < SKIP_BEFORE_SEEK_MS || skippedBlocks < SKIP_BEFORE_SEEK_BLOCKS) return
@@ -1408,6 +1406,13 @@ private fun bitsOf(encoding: Int) = when (encoding) {
     else -> 16
 }
 
+/** The bytes of one frame of [channels] in [encoding]: two for 16-bit, three for packed 24-bit, four otherwise. */
+private fun frameBytes(channels: Int, encoding: Int) = channels * when (encoding) {
+    AudioFormat.ENCODING_PCM_16BIT -> 2
+    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 3
+    else -> 4
+}
+
 /** Float or 32-bit samples from [data] as packed 24-bit in [to]; the bytes it made. */
 private fun pack(data: ByteBuffer, offset: Int, size: Int, encoding: Int, to: ByteBuffer): Int {
     val from = data.duplicate().order(ByteOrder.nativeOrder())
@@ -1515,12 +1520,20 @@ internal fun widen(from: ByteBuffer, offset: Int, length: Int, to: ByteBuffer) {
     }
 }
 
+/** The server reached by a fetch, after redirects; only its host is kept for the screen. */
+internal class HttpFailure(val host: String, cause: IOException) : IOException("HTTP fetch failed" + if (host.isEmpty()) "" else " at $host", cause)
+
+/** A server that answered with something else than the file, for what the screen says: its status. */
+internal class HttpStatus(val code: Int, from: Long) : IOException("HTTP $code for byte $from")
+
 private val BYTE_RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE)
 
 /** Returns the representation's total size (-1 if unknown), not just this response's length. */
 internal fun streamSize(code: Int, range: String?, length: Long, from: Long): Long {
     if (code == HttpURLConnection.HTTP_OK && from == 0L) return length
-    if (code != HttpURLConnection.HTTP_PARTIAL) throw IOException("HTTP $code for byte $from")
+    if (code != HttpURLConnection.HTTP_PARTIAL) {
+        throw if (code >= 300) HttpStatus(code, from) else IOException("HTTP $code for byte $from")
+    }
     val match = range?.let(BYTE_RANGE::matchEntire) ?: throw IOException("Missing or invalid Content-Range")
     val start = match.groupValues[1].toLongOrNull() ?: throw IOException("Invalid range start")
     val end = match.groupValues[2].toLongOrNull() ?: throw IOException("Invalid range end")
@@ -1721,7 +1734,7 @@ internal class HttpSource(private val url: String, capacity: Int) : Source {
                     synchronized(lock) {
                         if (mine != turn || closed) return
                         if (++tries > 1) {
-                            failed = e
+                            failed = HttpFailure(own?.url?.host.orEmpty(), e)
                             answered = true
                             lock.notifyAll()
                             return
@@ -1735,7 +1748,7 @@ internal class HttpSource(private val url: String, capacity: Int) : Source {
             // take the app with it.
             synchronized(lock) {
                 if (mine != turn || closed) return
-                failed = IOException("Stream fetch failed", e)
+                failed = HttpFailure(own?.url?.host.orEmpty(), IOException("Stream fetch failed", e))
                 answered = true
                 lock.notifyAll()
             }

@@ -23,6 +23,9 @@ internal fun entries(name: String, input: InputStream): List<String> {
         return all
     }
     fun lines() = bytes().toString(Charsets.UTF_8).removePrefix("\uFEFF").lines()
+    // Android's own parser reads a DOCTYPE without following it: an entity, external or not, stays a reference node with
+    // no text (the playlist is then skipped as unreadable), so no file is read and nothing grows. Checked on a phone; the
+    // hardening a desktop JVM takes (a parser feature) throws there, and would leave every WPL and XSPF unread.
     fun elements(tag: String): List<Element> {
         val found = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(bytes().inputStream()).getElementsByTagName(tag)
         return List(found.length) { found.item(it) as Element }
