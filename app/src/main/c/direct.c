@@ -5,6 +5,7 @@
 // Where a phone has no direct output for the device in use, Android itself falls back to its mixer.
 #include <android/log.h>
 #include <elf.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <link.h>
@@ -210,12 +211,15 @@ JNIEXPORT void JNICALL Java_nl_stouthart_soplay_Direct_flush(JNIEnv *env, jobjec
 }
 
 // Bytes taken, waiting for room while the stream plays; less than asked, or 0, while it is paused. Negative: failed.
+// A pause that comes while a write waits for room, or before it, ends the write; with nothing taken yet, the player
+// says -EWOULDBLOCK for that, which is 0 here, as the public player's write makes it too.
 JNIEXPORT jint JNICALL Java_nl_stouthart_soplay_Direct_write(JNIEnv *env, jobject self, jlong handle, jobject buffer,
                                                               jint offset, jint length) {
   const uint8_t *bytes = (*env)->GetDirectBufferAddress(env, buffer);
   jlong capacity = (*env)->GetDirectBufferCapacity(env, buffer);
   if (bytes == NULL || offset < 0 || length < 0 || (jlong)offset + length > capacity) return -1;
-  return (jint)((write_t)fn[WRITE])(TRACK->object, bytes + offset, (size_t)length, true);
+  ssize_t taken = ((write_t)fn[WRITE])(TRACK->object, bytes + offset, (size_t)length, true);
+  return taken == -EWOULDBLOCK ? 0 : (jint)taken;
 }
 
 JNIEXPORT void JNICALL Java_nl_stouthart_soplay_Direct_close(JNIEnv *env, jobject self, jlong handle) {

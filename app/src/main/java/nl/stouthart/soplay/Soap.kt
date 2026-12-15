@@ -46,6 +46,10 @@ class Reply private constructor(val values: List<Pair<String, String>>, val erro
     }
 }
 
+/**
+ * [s] as XML's text: its five named characters escaped, and the characters XML hasn't left out, as a control character
+ * in a song's tag or a controller's &#1;: a reader refuses the whole answer for one.
+ */
 fun escape(s: String) = buildString(s.length + 16) {
     for (c in s) when (c) {
         '&' -> append("&amp;")
@@ -53,7 +57,7 @@ fun escape(s: String) = buildString(s.length + 16) {
         '>' -> append("&gt;")
         '"' -> append("&quot;")
         '\'' -> append("&apos;")
-        else -> append(c)
+        else -> if (c in ' '..'\uFFFD' || c == '\t' || c == '\n' || c == '\r') append(c)
     }
 }
 

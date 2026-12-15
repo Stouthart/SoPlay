@@ -49,6 +49,7 @@
 
     <!-- A settings card's title. -->
     <style name="Title">
+        <item name="android:accessibilityHeading">true</item>
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:fontFamily">roboto</item>

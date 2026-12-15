@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.Collator
+import java.util.Locale
 
 class LibraryTest {
     private val music = Folder("primary", "Music")
@@ -266,5 +268,12 @@ class LibraryTest {
         assertEquals("1:02:03", time(3_723_000))
         assertEquals("44.1 kHz", khz(44100))
         assertEquals("96 kHz", khz(96000))
+    }
+
+    @Test
+    fun namesByTheirKeysGoAsTheCollatorHasThem() {
+        val order = Collator.getInstance(Locale.US).apply { strength = Collator.PRIMARY } // As the library's
+        val names = listOf("Zoë", "zoe", "Émile", "emile", "The Who", "Ábba", "abba", "Abba", "", "10cc", "2Pac", "Øystein")
+        assertEquals(names.sortedWith(order), names.sortedWith(keyed(order)))
     }
 }

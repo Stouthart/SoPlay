@@ -45,7 +45,7 @@ private const val CAUSES = 8
 /**
  * The reason [error] gives for [url] not playing. A reader may have wrapped the error that tells, so it looks into the
  * causes, looking past generic certificate wrappers for a specific reason; a secure connection that failed in a way
- * not told is that, and the rest is [Failure.Kind.UNKNOWN], which the screen words as before.
+ * not told is that, and the rest is [Failure.Kind.UNKNOWN], which the screen words as `Couldn't play that`.
  */
 internal fun failureOf(error: Throwable, url: String): Failure {
     var host = try {

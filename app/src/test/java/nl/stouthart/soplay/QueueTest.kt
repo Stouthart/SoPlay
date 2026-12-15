@@ -1,5 +1,6 @@
 package nl.stouthart.soplay
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -18,7 +19,7 @@ class QueueTest {
 
     private fun filled(n: Int) = Queue().apply { add(items(*Array(n) { "t${it + 1}" }), 0) }
 
-    private fun written(q: Queue) = ByteArrayOutputStream().also { q.save(DataOutputStream(it)) }.toByteArray()
+    private fun written(q: Queue) = ByteArrayOutputStream().also { q.saving()(DataOutputStream(it)) }.toByteArray()
 
     private fun read(q: Queue, bytes: ByteArray) = q.load(DataInputStream(ByteArrayInputStream(bytes)))
 
@@ -61,6 +62,19 @@ class QueueTest {
         read(empty, written(Queue()))
         assertEquals(0, empty.size)
         assertEquals(0, empty.index)
+    }
+
+    /** The queue is taken under the player's lock and written after it: what changes in between isn't in it. */
+    @Test
+    fun keptAsItWasWhenTaken() {
+        val q = filled(3)
+        val then = written(q)
+        val saving = q.saving()
+        q.add(items("t4"), 0)
+        q.jump(2)
+        q.repeat = "one"
+        q.shuffle = true
+        assertArrayEquals(then, ByteArrayOutputStream().also { saving(DataOutputStream(it)) }.toByteArray())
     }
 
     @Test

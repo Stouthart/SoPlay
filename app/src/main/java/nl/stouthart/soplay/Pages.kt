@@ -169,6 +169,7 @@ abstract class Page(protected val a: MainActivity, layout: Int, val key: String)
     /** The page's own name in its head. */
     protected fun heading(name: CharSequence) {
         find<TextView>(R.id.heading).text = name
+        view.accessibilityPaneTitle = name // TalkBack says it as the page comes
     }
 
     /**
@@ -747,11 +748,17 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         next.able(p.has(1))
         val on = ColorStateList.valueOf(a.getColor(R.color.accent_text))
         shuffle.imageTintList = if (p.shuffle) on else null
-        shuffle.isSelected = p.shuffle
+        shuffle.stateDescription = a.getString(if (p.shuffle) R.string.on else R.string.off)
         val again = p.repeat
         repeat.setImageResource(if (again == "one") R.drawable.ic_repeat_one else R.drawable.ic_repeat)
         repeat.imageTintList = if (again.isNotEmpty()) on else null
-        repeat.isSelected = again.isNotEmpty()
+        repeat.stateDescription = a.getString(
+            when (again) {
+                "all" -> R.string.repeat_all
+                "one" -> R.string.repeat_one
+                else -> R.string.off
+            },
+        )
         format(p)
         output(p)
         val ms = p.lengthMs()

@@ -74,7 +74,7 @@ class SoapTest {
                     try {
                         client.use {
                             val asked = it.getInputStream().bufferedReader(Charsets.ISO_8859_1)
-                            while (asked.readLine().isNotEmpty()) Unit
+                            while (asked.readLine().isNotEmpty()) {}
                             val out = it.getOutputStream()
                             out.write("HTTP/1.1 200 OK\r\nContent-Length: ${file.size}\r\nConnection: close\r\n\r\n".toByteArray())
                             out.write(file) // All of it, whatever was asked
@@ -180,5 +180,27 @@ class SoapTest {
         assertEquals("", didlMime(resources))
         assertEquals(0, didlRate(resources))
         assertEquals(0, didlBits(resources))
+    }
+
+    /** Whether [s] holds only characters XML has: a reader refuses a whole answer for one it hasn't. */
+    private fun xml(s: String) = s.codePoints().allMatch {
+        it == 0x9 || it == 0xA || it == 0xD || it in 0x20..0xD7FF || it in 0xE000..0xFFFD || it in 0x10000..0x10FFFF
+    }
+
+    @Test
+    fun aControllersCharacterXmlHasNotIsLeftOut() {
+        val body = "<CurrentURI>http://nas/a.flac</CurrentURI><CurrentURIMetaData>&lt;DIDL-Lite&gt;&lt;item&gt;" +
+            "&lt;dc:title&gt;A&#1;B&lt;/dc:title&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</CurrentURIMetaData>"
+        val meta = callOf("POST", "/MediaRenderer/AVTransport/Control", "\"$avt#SetAVTransportURI\"", body)!!.arg("CurrentURIMetaData")!!
+        val asked = callOf("POST", "/MediaRenderer/AVTransport/Control", "\"$avt#GetPositionInfo\"", "")!!
+        val answer = envelope(asked, Reply.ok("TrackMetaData" to meta))
+        assertTrue(answer, xml(answer))
+        assertTrue(answer.contains("AB"))
+    }
+
+    @Test
+    fun aTagsControlCharacterIsLeftOutAndTheRestKept() {
+        assertEquals("AB\t\n\r é \uD83C\uDFB5 &amp;&lt;&gt;&quot;&apos;", escape("A\u0001B\t\n\r é \uD83C\uDFB5 &<>\"'"))
+        assertEquals("", escape("\u0000\u001F\uFFFE\uFFFF"))
     }
 }

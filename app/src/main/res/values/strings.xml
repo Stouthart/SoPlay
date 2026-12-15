@@ -39,6 +39,8 @@
     <string name="next">Next</string>
     <string name="shuffle">Shuffle</string>
     <string name="repeat">Repeat</string>
+    <string name="repeat_all">All</string> <!-- Repeat's state, for TalkBack. -->
+    <string name="repeat_one">One</string>
     <string name="position">Position</string> <!-- The time bar, for TalkBack. -->
     <string name="back_to">Back to %1$s</string> <!-- The level above in a head, for TalkBack. -->
     <string name="close">Close</string>

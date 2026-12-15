@@ -9,9 +9,7 @@
     <color name="text2">#FF8C8C8C</color>
     <color name="accent">#FF297AA0</color>
     <color name="accent_text">#FF48A0C7</color>
-    <color name="on_accent">#FFFFFFFF</color>
     <color name="chosen">#FF1D2F38</color> <!-- 22% accent on a card: accent text 4.7:1. -->
-    <color name="ripple">#33FFFFFF</color>
     <color name="warning">#FFF48771</color>
     <color name="success">#FF73C991</color>
     <color name="glass">#B8121314</color>

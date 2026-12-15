@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- The device's own music: what Android's index says is there, and the files themselves. Asked for at the first
-         start. -->
+    <!-- The device's own music: what Android's index says is there, and the files themselves. Asked for with Allow
+         access. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <!-- Fetching what plays and answering controllers, on the local network; the address shown is the Wi-Fi's. -->
     <uses-permission android:name="android.permission.INTERNET" />

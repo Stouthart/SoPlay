@@ -92,9 +92,10 @@ interface Output {
         /**
          * The direct output where the phone has one for the device in use: Android falls back to its mixer by
          * itself where it hasn't. A 16-bit stream goes to it in 24-bit where it takes that and refuses 16-bit.
-         * The public player only on an Android whose native player direct.c doesn't know.
+         * The public player only on an Android whose native player direct.c doesn't know. Null once [gone], as for a
+         * Stop or Next that came meanwhile, which waits for this to end: a try then would only hold the next track up.
          */
-        fun open(audio: AudioManager, rate: Int, bits: Int, channels: Int): Output? {
+        fun open(audio: AudioManager, rate: Int, bits: Int, channels: Int, gone: () -> Boolean = { false }): Output? {
             if (Direct.ready) {
                 // Android lets go of a direct output a moment after its stream closes, and has only one: a stream
                 // opened right after another lands on the mixer. Seen by what the stream got, and tried again,
@@ -110,10 +111,11 @@ interface Output {
                 val widenFrom = if (wait) closed + WIDEN_AFTER_MS else 0L
                 // Android takes 0.4 to 0.55 s to let go: a try before that only opens a stream on its mixer, to the same
                 // device, and shuts it again, for nothing. The first waits for most of it, then every 50 ms.
-                if (wait && since < FIRST_TRY_MS) Thread.sleep(FIRST_TRY_MS - since)
+                while (wait && !gone() && SystemClock.elapsedRealtime() < closed + FIRST_TRY_MS) Thread.sleep(10)
                 var tries = if (wait) 18 else 1
                 val format = if (bits == 16) 1 else 6
                 while (true) {
+                    if (gone()) return null
                     val handle = Direct.open(rate, format, if (channels == 1) 1 else 3)
                     if (handle == 0L) break
                     val o = NativeOutput(handle, rate, bits, channels)

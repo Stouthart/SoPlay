@@ -11,6 +11,7 @@ import android.util.Log
 import java.io.File
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.text.CollationKey
 import java.text.Collator
 import java.util.TreeMap
 
@@ -121,6 +122,15 @@ private fun pastThe(name: String) =
     if (name.startsWith("The ", ignoreCase = true)) name.substring(4).trim().ifEmpty { name } else name
 
 /**
+ * [order]'s comparison of names, by each name's key, made once: two keys compare as their bytes, far faster than the
+ * collator compares two names. For one thread.
+ */
+internal fun keyed(order: Collator): Comparator<String> {
+    val keys = HashMap<String, CollationKey>()
+    return Comparator { a, b -> keys.getOrPut(a) { order.getCollationKey(a) }.compareTo(keys.getOrPut(b) { order.getCollationKey(b) }) }
+}
+
+/**
  * The folder the library is read from, with the folders in it: [volume] is "primary" for the device's own storage, or
  * a card's or drive's id as Android writes it; [path] has no slash at either end, and is "" for all of the volume.
  */
@@ -151,7 +161,9 @@ data class Folder(val volume: String, val path: String) {
      * main thread.
      */
     fun holds(context: Context, ids: Set<Long>): Boolean = try {
-        ids.chunked(256).all { some ->
+        val all = ids.toList()
+        (all.indices step 256).all { from ->
+            val some = all.subList(from, minOf(all.size, from + 256))
             context.contentResolver.query(
                 Media.getContentUri(MediaStore.VOLUME_EXTERNAL), arrayOf(Media._ID),
                 "$IN_FOLDER AND ${Media._ID} IN (${some.joinToString(",")})", arrayOf(indexed, like), null,
@@ -267,7 +279,7 @@ class Library(
                         c.getString(12)?.let { files.add(it to track) }
                     }
                 }
-                playlists = playlists(context, folder, TrackFiles(files)) ?: run {
+                playlists = playlists(context, folder, lazy { TrackFiles(files) }) ?: run {
                     Log.w(TAG, "playlists: no answer")
                     return null
                 }
@@ -276,14 +288,15 @@ class Library(
                 return null
             }
             val order = Collator.getInstance().apply { strength = Collator.PRIMARY } // Without case and accents
-            return of(folder, tracks, { a, b -> order.compare(a, b) }, various, playlists)
+            return of(folder, tracks, keyed(order), various, playlists)
         }
 
         /**
-         * The playlist files of [folder] and the folders in it, each with the tracks of [files] it lists. One that
-         * lists none of them is left out, as is one that can't be read. Null where Android's index doesn't answer.
+         * The playlist files of [folder] and the folders in it, each with the tracks of [files] it lists, made only
+         * once a playlist is there. One that lists none of them is left out, as is one that can't be read. Null where
+         * Android's index doesn't answer.
          */
-        private fun playlists(context: Context, folder: Folder, files: TrackFiles): List<Playlist>? {
+        private fun playlists(context: Context, folder: Folder, files: Lazy<TrackFiles>): List<Playlist>? {
             val all = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
             @Suppress("DEPRECATION") // Deprecated with Android's own playlists; still what marks a playlist file.
             val found = context.contentResolver.query(
@@ -292,13 +305,13 @@ class Library(
                 arrayOf(folder.indexed, folder.like), null,
             ) ?: return null
             return found.use { c ->
-                buildList {
+                ArrayList<Playlist>().apply {
                     while (c.moveToNext()) {
                         val path = c.getString(1) ?: continue
                         val file = path.substringAfterLast('/')
                         val tracks = try {
                             context.contentResolver.openInputStream(ContentUris.withAppendedId(all, c.getLong(0)))
-                                ?.use { files.listed(entries(file, it), path.substringBeforeLast('/')) }
+                                ?.use { files.value.listed(entries(file, it), path.substringBeforeLast('/')) }
                         } catch (e: Exception) { // Gone meanwhile, or not what its name says
                             Log.w(TAG, "playlist $file", e)
                             null

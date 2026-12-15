@@ -13,7 +13,6 @@ import android.widget.ImageView
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.LinkedBlockingDeque
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -30,11 +29,12 @@ const val COVER_SIDE = 512
  * [current] still wants it; checked before each attempt. Blocks: not for the main thread.
  */
 fun cover(address: String, tries: Int = 3, current: () -> Boolean = { true }): Bitmap? = if (!current()) null else try {
-    val c = URL(address).openConnection() as HttpURLConnection
+    val c = fetched(address) {
+        it.connectTimeout = 5_000
+        it.readTimeout = 10_000
+        it.setRequestProperty("Accept-Encoding", "identity")
+    }
     try {
-        c.connectTimeout = 5_000
-        c.readTimeout = 10_000
-        c.setRequestProperty("Accept-Encoding", "identity")
         if (c.responseCode != HttpURLConnection.HTTP_OK || c.contentLengthLong > COVER_MAX_BYTES) {
             null
         } else {
@@ -92,9 +92,9 @@ private const val ROW_SIDE = 144 // A track's cover in a row of a list: sharp at
 private const val LIST_BYTES = 48 shl 20 // What the lists' covers may take together
 
 /**
- * The covers the lists show, one for an album and one for a track of the queue: read on threads of their own, a few
- * at a time, the one asked for last first, so after a fast scroll the rows in sight don't wait for those passed; and
- * kept while memory has room, so a list scrolled back has them at once. All else on the main thread.
+ * The covers the lists show, one for an album and one for a track: read on threads of their own, a few at a time, the
+ * one asked for last first, so after a fast scroll the rows in sight don't wait for those passed; and kept while memory
+ * has room, so a list scrolled back has them at once. All else on the main thread.
  */
 class Covers(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())

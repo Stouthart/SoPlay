@@ -13,15 +13,16 @@ import android.net.Uri
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
-import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -151,21 +152,21 @@ class Player(private val context: Context, id: String, private val tell: () -> U
 
     private fun write() {
         if (!unkept.getAndSet(false)) return
-        val bytes = ByteArrayOutputStream()
-        val where = synchronized(lock) {
-            val out = DataOutputStream(bytes) // Into memory: nothing to close, nothing that can fail
-            out.writeInt(KEPT_FORMAT)
-            Queue.put(out, transport)
-            Queue.put(out, transportMeta)
-            queue.save(out)
-            place().also { (at, ms) ->
-                Queue.put(out, at)
-                out.writeLong(ms)
-            }
-        }
+        // Taken as it stands under the lock, and written after it: a queue of thousands takes milliseconds to write.
+        val (set, tracks, where) = synchronized(lock) { Triple(transport to transportMeta, queue.saving(), place()) }
         try {
-            val fresh = File(kept.path + ".new") // Whole before it takes the name
-            fresh.writeBytes(bytes.toByteArray())
+            val fresh = File(kept.path + ".new") // Whole, and on the storage itself, before it takes the name
+            FileOutputStream(fresh).use { file ->
+                val out = DataOutputStream(file.buffered(1 shl 16))
+                out.writeInt(KEPT_FORMAT)
+                Queue.put(out, set.first)
+                Queue.put(out, set.second)
+                tracks(out)
+                Queue.put(out, where.first)
+                out.writeLong(where.second)
+                out.flush()
+                file.fd.sync() // Else a sudden end of the device soon after can leave the name on an empty file
+            }
             if (!fresh.renameTo(kept)) throw IOException("rename")
         } catch (e: IOException) {
             Log.w(TAG, "queue not kept", e)
@@ -967,7 +968,11 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     // A file's own index has a place every so many seconds, and the reader starts at the one before the
                     // time asked for: what is decoded from there up to that time is dropped, not played.
                     val point = m.getSeekPoints(to * 1000).first
-                    s.seekToPosition(point.position)
+                    // Android's parser counts on from the place it read last, which a seek doesn't change (see landUs).
+                    // Its MP4 reader goes from there to the sample itself: it skips ahead up to 256 KB, or asks for the
+                    // place. So an MP4 file stays where it is: moved, its reader skips as far past the sample, and
+                    // every sample after it is the wrong bytes, which the decoder turns into silence.
+                    if (p.parserName != MediaParser.PARSER_NAME_MP4) s.seekToPosition(point.position)
                     p.seek(point)
                     resetDecoder()
                     heldSize = 0
@@ -1287,8 +1292,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             if (o == null) {
                 format = OpenedFor(rate, bits, channels, outputDevices(audio))
                 o = spare.take(format)
-                    ?: Output.open(audio, rate, bits, channels)
-                    ?: throw IllegalStateException("no output for $rate Hz, $bits-bit")
+                    ?: Output.open(audio, rate, bits, channels) { quit }
+                    ?: if (quit) return else throw IllegalStateException("no output for $rate Hz, $bits-bit")
             }
             val name = if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) containerName(parser!!.parserName) else codecName(mime)
             // What reaches the output: a decoder that hands out 16-bit for a deeper source has cut it down already.
@@ -1520,6 +1525,31 @@ internal fun widen(from: ByteBuffer, offset: Int, length: Int, to: ByteBuffer) {
     }
 }
 
+/**
+ * The answer at [address], its redirects followed here, five at most: to https, or from http to http, never from https
+ * down to http. Android's own following stops at one from http to https, as a station that has moved gives on its old
+ * address. [ready] sets up each request before it goes out.
+ */
+internal inline fun fetched(address: String, ready: (HttpURLConnection) -> Unit): HttpURLConnection {
+    var url = URL(address)
+    var hops = 0
+    while (true) {
+        val c = url.openConnection() as HttpURLConnection
+        c.instanceFollowRedirects = false
+        ready(c)
+        val code = c.responseCode
+        val to = if (code in 301..308 && code !in 304..306 && hops++ < 5) c.getHeaderField("Location") else null
+        val next = try {
+            to?.let { URL(url, it) }
+        } catch (e: MalformedURLException) {
+            null
+        }
+        if (next == null || next.protocol != "https" && (next.protocol != "http" || url.protocol != "http")) return c
+        c.disconnect()
+        url = next
+    }
+}
+
 /** The server reached by a fetch, after redirects; only its host is kept for the screen. */
 internal class HttpFailure(val host: String, cause: IOException) : IOException("HTTP fetch failed" + if (host.isEmpty()) "" else " at $host", cause)
 
@@ -1679,21 +1709,25 @@ internal class HttpSource(private val url: String, capacity: Int) : Source {
             while (true) {
                 try {
                     if (stream == null) {
-                        val c = URL(url).openConnection() as HttpURLConnection
-                        own = c
-                        synchronized(lock) {
-                            if (mine != turn || closed) return
-                            connection = c
+                        val c = fetched(url) { c ->
+                            own = c
+                            synchronized(lock) {
+                                if (mine != turn || closed) return
+                                connection = c // Each hop's: close() and a seek end the one that waits
+                            }
+                            c.connectTimeout = 10_000
+                            c.readTimeout = 15_000
+                            c.setRequestProperty("Accept-Encoding", "identity") // As it is: a packed reply's length isn't the file's
+                            if (place > 0) c.setRequestProperty("Range", "bytes=$place-")
                         }
-                        c.connectTimeout = 10_000
-                        c.readTimeout = 15_000
-                        c.setRequestProperty("Accept-Encoding", "identity") // As it is: a packed reply's length isn't the file's
-                        if (place > 0) c.setRequestProperty("Range", "bytes=$place-")
                         val code = c.responseCode
-                        // A server that sends the whole file when asked for it from a place: read up to there and let
-                        // go. Not for one of no known size, as a station: its start doesn't come again.
-                        val whole = code == HttpURLConnection.HTTP_OK && place > 0 && synchronized(lock) { size >= 0 }
-                        val total = streamSize(code, c.getHeaderField("Content-Range"), c.contentLengthLong, if (whole) 0 else place)
+                        val length = c.contentLengthLong
+                        // A server that sends all of it when asked for it from a place: a file, whose size this answer
+                        // or the first tells, from its start, read up to there and let go; a station, whose size
+                        // neither tells, as it plays now, its start doesn't come again: on from what it sends.
+                        val anew = code == HttpURLConnection.HTTP_OK && place > 0
+                        val whole = anew && (length >= 0 || synchronized(lock) { size >= 0 })
+                        val total = streamSize(code, c.getHeaderField("Content-Range"), length, if (anew) 0 else place)
                         synchronized(lock) {
                             if (mine != turn || closed) return
                             if (size >= 0 && total >= 0 && size != total) throw IOException("Stream size changed")

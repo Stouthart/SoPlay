@@ -47,8 +47,8 @@ class PlayerService : Service() {
 
     private var serving = false // The room is on here: the server and the search's answer are up, or the port was taken
     private var listening = false // For Android's warning below
-    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
-    private val server = Server({ connectivity.mobile(it) }, ::document) { speaker.handle(it) }
+    private val connectivity: ConnectivityManager get() = getSystemService(ConnectivityManager::class.java)
+    private val server = Server({ connectivity.mobile(it) }, { document(it) }) { speaker.handle(it) }
     private val search = Ssdp({ connectivity.mobile(it) }) { speaker.found(it) }
 
     // A search is heard on the networks there are as the listening starts (Ssdp): it starts anew when Wi-Fi or a

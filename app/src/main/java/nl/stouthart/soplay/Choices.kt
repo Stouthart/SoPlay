@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
 
 private const val WIDEST_DP = 120 // A choice: three times as wide as it's tall, at most
 
-/** How long anything that moves takes: the pill here, the App settings card and its arrow. */
+/** How long the pill takes to slide. */
 const val MOVE_MS = 100L
 
 /**

@@ -16,7 +16,7 @@ class Item(val uri: String, val meta: String)
 
 /**
  * The queue, as a controller sees a speaker's: tracks at places 1 to size, the one that plays, and the order they
- * follow each other in. In memory, and written out and read back by the player ([save], [load]), which keeps it for
+ * follow each other in. In memory, and written out and read back by the player ([saving], [load]), which keeps it for
  * the app's next start. Not safe to share between threads: the player guards it.
  */
 class Queue {
@@ -148,20 +148,29 @@ class Queue {
         return text.append("</DIDL-Lite>").toString() to end - start
     }
 
-    /** Writes the queue for [load]: shuffle and repeat, the place of the track that plays, and the tracks. */
-    fun save(out: DataOutputStream) {
-        out.writeBoolean(shuffle)
-        put(out, repeat)
-        out.writeInt(index)
-        out.writeInt(items.size)
-        for (item in items) {
-            put(out, item.uri)
-            put(out, item.meta)
+    /**
+     * What writes the queue for [load] as it is now: shuffle and repeat, the place of the track that plays, and the
+     * tracks, as a list of their own (a track never changes). Taken under the player's lock, run after it.
+     */
+    fun saving(): (DataOutputStream) -> Unit {
+        val mixed = shuffle
+        val again = repeat
+        val at = index
+        val tracks = all()
+        return { out ->
+            out.writeBoolean(mixed)
+            put(out, again)
+            out.writeInt(at)
+            out.writeInt(tracks.size)
+            for (item in tracks) {
+                put(out, item.uri)
+                put(out, item.meta)
+            }
         }
     }
 
     /**
-     * Takes what [save] wrote, in place of what the queue holds. Anything else throws an IOException, what ends
+     * Takes what [saving] wrote, in place of what the queue holds. Anything else throws an IOException, what ends
      * early as what can't be a queue, and the queue is as it was.
      */
     fun load(src: DataInputStream) {
@@ -219,7 +228,7 @@ class Queue {
             return String(ByteArray(n).also { src.readFully(it) }, Charsets.UTF_8)
         }
 
-        /** What is read isn't what [save] wrote. */
+        /** What is read isn't what [saving] wrote. */
         fun bad(): Nothing = throw IOException("not a kept queue")
 
         /** Writes where in a track it is to [file]: the track's address [uri] and the time [ms] in it. Whole before

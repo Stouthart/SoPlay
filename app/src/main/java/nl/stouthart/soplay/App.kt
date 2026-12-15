@@ -132,7 +132,7 @@ class App : Application() {
         readers++
         reader.execute {
             val now = try {
-                MediaStore.getGeneration(this, MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                MediaStore.getGeneration(this, folder.indexed) // Of the folder's volume: Android tells it per volume
             } catch (e: RuntimeException) {
                 -1L
             }

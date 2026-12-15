@@ -1,8 +1,21 @@
-<!-- 2.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 2.1 - December 2026
+
+- **A tap on the head or the mini player stays there:** one beside their buttons no longer reaches the row or choice scrolled under them.
+- **A seek a little ahead in an M4A file plays,** as one by Quick skip: it was silent until a pause or a seek elsewhere.
+- **A pause on the direct output holds the track,** also where it comes as a write waits for room, which could end the track.
+- **Stations and covers that moved to https** play and show: an address that has moved is followed, five moves at most, never from https down to http.
+- **A station whose connection breaks** plays on from what its server sends when it's fetched once more.
+- **Stop and Next while the direct output opens** no longer wait for it, and leave the next track no wait of its own.
+- **The queue is kept whole:** written to a new file that takes the old one's name once it's on the storage, so a sudden end of the device can't leave an empty one; a long queue is taken in an instant and written after, and holds up nothing.
+- **A tag with a control character** no longer makes a controller refuse what the room answers: the character is left out.
+- **TalkBack** says each page's name as it comes, the head's name as a heading, Shuffle and Repeat as On, Off, All or One, and the mini player by its track.
+- **A smaller app and a quicker library:** the APK is 242 KB, from 270, names sort by keys made once, and playlist files are matched against the library only where there are playlists.
 
 ## 2.0 - December 2026
 
@@ -13,7 +26,7 @@ Highlights per version, newest first.
 ## 1.5 - December 2026
 
 - **A quicker change of track** on the direct output: a tap on another track, Next and Previous keep the output open for a track of the same rate, depth and channels, which saves the half second Android takes to free it.
-- **Previous as in SoDeck:** from 0:06 on it goes back to the track's start, and at any time where no track comes before it; the media controls and headset keys too.
+- **Previous:** from 0:06 on it goes back to the track's start, and at any time where no track comes before it; the media controls and headset keys too.
 - **Artists sort past a leading "The",** with their names shown whole.
 
 ## 1.4 - December 2026

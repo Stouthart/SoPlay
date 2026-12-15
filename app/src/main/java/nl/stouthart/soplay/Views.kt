@@ -1,5 +1,6 @@
 package nl.stouthart.soplay
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
@@ -9,6 +10,7 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.util.AttributeSet
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
@@ -118,6 +120,11 @@ class Glass(context: Context, attrs: AttributeSet?) : LinearLayout(context, attr
     init {
         setWillNotDraw(false) // The glass itself, under what it holds
     }
+
+    // A touch on the glass that none of its buttons takes is the glass's: not one for the row or the choice that
+    // scrolled under it, which the page beneath would get otherwise.
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent) = true
 
     override fun onDraw(canvas: Canvas) {
         val b = behind

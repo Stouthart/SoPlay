@@ -32,8 +32,8 @@ android {
         applicationId = "nl.stouthart.soplay"
         minSdk = 34 // Android 14
         targetSdk = 37
-        versionCode = 7
-        versionName = "2.0"
+        versionCode = 8
+        versionName = "2.1"
     }
 
     sourceSets {
@@ -70,10 +70,14 @@ android {
         buildConfig = true // VERSION_NAME for the copyright line and the server's name, as a compile-time constant.
     }
 
-    // Kotlin's metadata for reflection, which the app doesn't use: about 11 KB of the APK.
     packaging {
+        // Kotlin's metadata for reflection, which the app doesn't use: about 11 KB of the APK.
         resources {
             excludes += "**/*.kotlin_builtins"
+        }
+        // The native library deflated, unpacked at install: stored, it's aligned to 16 KB pages, which pads the APK.
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 

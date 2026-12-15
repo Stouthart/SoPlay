@@ -126,7 +126,7 @@ class FailureTest {
                     try {
                         client.use {
                             val asked = it.getInputStream().bufferedReader(Charsets.ISO_8859_1)
-                            while (asked.readLine().isNotEmpty()) Unit
+                            while (asked.readLine().isNotEmpty()) {}
                             it.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                         }
                     } catch (e: IOException) { // A fetch that was left for another
@@ -164,7 +164,7 @@ class FailureTest {
                     client.use {
                         val input = it.getInputStream().bufferedReader(Charsets.ISO_8859_1)
                         val request = input.readLine().orEmpty()
-                        while (!input.readLine().isNullOrEmpty()) Unit
+                        while (!input.readLine().isNullOrEmpty()) {}
                         val response = if (request.contains("/start")) {
                             "HTTP/1.1 302 Found\r\nLocation: http://localhost:${server.localPort}/missing\r\n" +
                                 "Content-Length: 0\r\nConnection: close\r\n\r\n"
