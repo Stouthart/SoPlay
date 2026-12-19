@@ -10,10 +10,11 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
+        <!-- 752dp wide at most with its margins, as the library's lists and Settings. -->
         <nl.stouthart.soplay.Capped
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:maxWidth="@dimen/list_wide"
+            android:maxWidth="752dp"
             android:paddingHorizontal="16dp">
 
             <ListView

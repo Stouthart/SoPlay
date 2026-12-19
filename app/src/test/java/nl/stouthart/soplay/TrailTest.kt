@@ -23,4 +23,11 @@ class TrailTest {
         assertEquals(400, aboveShare(900, 401, 3000))
         assertEquals(0, aboveShare(0, 100, 100))
     }
+
+    @Test
+    fun theAppsNameWholeOrNone() {
+        assertEquals(300, wholeAbove(900, 300, 600))
+        assertEquals(0, wholeAbove(900, 300, 601)) // The page's name alone
+        assertEquals(0, wholeAbove(0, 300, 0))
+    }
 }

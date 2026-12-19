@@ -83,12 +83,22 @@ interface Output {
     /** Drops what is waiting; while paused only. */
     fun flush()
 
-    /** Bytes taken from [buffer], waiting for room while playing; 0 while paused; negative when it failed. */
+    /**
+     * Bytes taken from [buffer], waiting for room while playing; 0 while paused; negative when it failed, [DEAD] where
+     * Android let go of the stream.
+     */
     fun write(buffer: ByteBuffer, offset: Int, length: Int): Int
 
     fun close()
 
     companion object {
+        /**
+         * The native player's DEAD_OBJECT: Android let go of the stream, as when it moves the music to another output,
+         * and the player couldn't make it anew, as it doesn't for one that asked for the direct output. The public
+         * player's ERROR_DEAD_OBJECT is told as this too.
+         */
+        const val DEAD = -32
+
         /**
          * The direct output where the phone has one for the device in use: Android falls back to its mixer by
          * itself where it hasn't. A 16-bit stream goes to it in 24-bit where it takes that and refuses 16-bit.
@@ -294,7 +304,8 @@ private class PublicOutput(private val track: AudioTrack, private val unset: (()
     override fun write(buffer: ByteBuffer, offset: Int, length: Int): Int {
         val part = buffer.duplicate()
         part.limit(offset + length).position(offset)
-        return track.write(part, length, AudioTrack.WRITE_BLOCKING)
+        val n = track.write(part, length, AudioTrack.WRITE_BLOCKING)
+        return if (n == AudioTrack.ERROR_DEAD_OBJECT) Output.DEAD else n
     }
 
     override fun close() {

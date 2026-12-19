@@ -2,7 +2,6 @@ package nl.stouthart.soplay
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -48,6 +47,7 @@ private const val PLACE_FILE = "place" // Beside the queue's file: where in the 
 private const val PLACE_EVERY_MS = 5000L // That is written this often while a track plays: the most a sudden end loses
 private const val LONG_MS = 15 * 60_000L // A track this long, as a podcast's episode, keeps its place (Places)
 private const val NEAR_END_MS = 30_000L // Left this close to its end, it has been heard: it starts over
+private const val REVIVES = 3 // A track's stream that Android lets go of is opened anew this often at most (revive)
 
 /**
  * What plays: the source's format, the rate the output behind it runs at (0: unknown), and whether that is the
@@ -335,16 +335,38 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     /** The track's length: as the player found it while the track is loaded, else as its description says; 0 for none. */
     fun lengthMs() = synchronized(lock) { durationMs.takeIf { it > 0 } ?: didlDuration(meta) }
 
-    // Another app that starts playing, or a call: pause, and stay paused.
-    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build(),
-        )
-        .setOnAudioFocusChangeListener { if (it < 0) soon { pauseNow() } } // On the screen's thread: not to wait there
-        .build()
+    // A call or a sound for a moment: pause, and stay paused. Another app that plays on: pause and let go of the
+    // output, keeping the place (rest), as a device may have a single direct output and that app's sound needs it;
+    // Play goes on from there. Each grant has a request of its own: a loss that comes late, after a Play took the
+    // audio again, is one of a request given up, and passes. Under lock.
+    private var focus: AudioFocusRequest? = null
+
+    /** Asks Android for the audio; false where it refuses. Under lock. */
+    private fun requestFocus(): Boolean {
+        abandonFocus()
+        lateinit var request: AudioFocusRequest
+        request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(MUSIC)
+            .setOnAudioFocusChangeListener { change -> // On the screen's thread: not to wait there
+                if (change < 0) soon {
+                    if (synchronized(lock) { focus !== request }) return@soon
+                    if (change == AudioManager.AUDIOFOCUS_LOSS) restNow(PlayState.PAUSED) else pauseNow()
+                }
+            }
+            .build()
+        if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            audio.abandonAudioFocusRequest(request) // Refused, its listener stays with Android until given up
+            return false
+        }
+        focus = request
+        return true
+    }
+
+    /** Gives the audio back. Under lock. */
+    private fun abandonFocus() {
+        focus?.let(audio::abandonAudioFocusRequest)
+        focus = null
+    }
 
     /** The track fields, from the queue or the address; under lock. */
     private fun sync() {
@@ -403,7 +425,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         val started = synchronized(lock) {
             val w = worker
             val url = if (w == null) playable(uri) ?: return false else null
-            if ((w == null || w.paused) && audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            if ((w == null || w.paused) && !requestFocus()) {
                 Log.w(TAG, "audio focus not granted")
                 failure = Failure(Failure.Kind.AUDIO_BUSY)
                 return@synchronized false
@@ -447,39 +469,42 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     }
 
     /**
-     * Ends what plays, and waits until its thread has let go of the output. With [hold], a direct one stays open a
-     * moment for a track that may follow.
+     * Ends what plays, and waits until its thread has let go of the output. A direct one stays open a moment for a
+     * track that may follow; not for a rest, which keeps the place for the next Play and leaves the player [restAs]:
+     * STOPPED as the app closes, PAUSED as another app takes the audio over. False for a rest with nothing loaded.
      */
-    private fun halt(hold: Boolean = true) {
+    private fun halt(restAs: PlayState? = null): Boolean {
         val w = synchronized(lock) {
-            leave(place())
-            restUri = "" // What plays next isn't where the kept place was
-            restMs = 0
+            if (restAs != null && state == PlayState.STOPPED) return false // A place kept before stays
+            // Read with the thread taken off: a track that ends meanwhile can't move the queue on under it.
+            val (at, ms) = place().also(::leave)
+            // What plays next isn't where a kept place was. Paused, the place is kept wherever it is.
+            val kept = restAs != null && at == uri && (restAs == PlayState.PAUSED || ms >= RESUME_MIN_MS)
+            restUri = if (kept) at else ""
+            restMs = if (kept) ms else 0
             worker.also { worker = null }
         }
-        w?.quit(hold)
-        audio.abandonAudioFocusRequest(focus)
-        state = PlayState.STOPPED
-        playing = null
-        durationMs = 0
-        underruns = 0
+        w?.quit(hold = restAs == null)
+        synchronized(lock) {
+            abandonFocus()
+            state = restAs ?: PlayState.STOPPED
+            playing = null
+            if (restAs != PlayState.PAUSED) durationMs = 0 // Paused, its length still bounds a seek
+            underruns = 0
+        }
+        return true
     }
 
     /**
      * Stops, lets go of the output and keeps the place: the next Play starts the track from where it was. For an app
      * that was closed; it doesn't wait.
      */
-    fun rest() = soon {
-        spare.close() // The app is closed: nothing follows
-        if (state == PlayState.STOPPED) return@soon // Nothing loaded: a place kept before stays
-        val (at, ms) = synchronized(lock) { place() }
-        halt(hold = false)
-        synchronized(lock) {
-            if (at == uri && ms >= RESUME_MIN_MS) {
-                restUri = at
-                restMs = ms
-            }
-        }
+    fun rest() = soon { restNow(PlayState.STOPPED) }
+
+    /** Lets go of the output and keeps the place, left [restAs] (see halt). */
+    private fun restNow(restAs: PlayState) {
+        spare.close() // Nothing follows soon: the output held for a next track goes too
+        if (!halt(restAs)) return
         keep()
         changed()
     }
@@ -574,8 +599,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     fun remove(place: Int): Boolean = inTurn { removeNow(place) }
 
     private fun removeNow(place: Int): Boolean {
-        val playing = synchronized(lock) { queued && place == queue.index && worker != null }
-        if (playing) halt()
+        val loaded = synchronized(lock) { queued && place == queue.index && state != PlayState.STOPPED }
+        if (loaded) halt()
         return synchronized(lock) { queue.remove(place).also { sync() } }.also {
             keep()
             changed()
@@ -823,6 +848,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private var startSought = false // The track was sought to that place and no sound has come of it yet
         private var again = false // The place couldn't be reached: the track plays again from its beginning
         private var first = true // Nothing of this track has gone to the output yet
+        private var revived = 0 // The times this track's stream was opened anew (revive)
         private var held = ByteArray(1 shl 16) // Sample bytes the parser has handed over, up to the sample's end
         private var heldSize = 0
         private val passed by lazy { ByteArray(4096) } // Where another track's bytes go
@@ -910,7 +936,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     }
                     worker = null
                     sync() // The queue's end has put it back at its first track
-                    audio.abandonAudioFocusRequest(focus)
+                    abandonFocus()
                     this@Player.state = PlayState.STOPPED
                     playing = null
                     durationMs = 0
@@ -948,6 +974,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             startSought = false
             trackFormat = null
             first = true
+            revived = 0
             durationMs = 0
             // A file without an index of its own is still sought in, by its bit rate.
             p.setParameter(MediaParser.PARAMETER_MP3_ENABLE_CBR_SEEKING, true)
@@ -1209,7 +1236,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     return
                 }
             }
-            if (first) {
+            if (first || out == null) { // Or after a stream Android let go of (revive)
                 first = false
                 startSought = false
                 restart = false
@@ -1344,7 +1371,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             val frame = outChannels * (outBits / 8)
             val zeros = ByteBuffer.allocateDirect(minOf(total, 1 shl 16) / frame * frame) // Direct buffers start as zeros
             var left = total
-            while (left > 0 && !quit && seekTo < 0) {
+            while (left > 0 && !quit && seekTo < 0 && out != null) {
                 val n = minOf(left, zeros.capacity())
                 write(zeros, 0, n)
                 left -= n
@@ -1356,8 +1383,9 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             var left = size
             while (left > 0 && !quit && seekTo < 0) {
                 if (waitWhilePaused()) continue
-                val o = out!!
+                val o = out ?: return // Let go of (revive): the next samples open another
                 val n = o.write(data, offset, left)
+                if (n == Output.DEAD && revive()) return
                 if (n < 0) throw IllegalStateException("write $n")
                 if (n == 0) sleep(10) // Paused in between: the wait above takes over
                 offset += n
@@ -1369,6 +1397,21 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     changed()
                 }
             }
+        }
+
+        /**
+         * Android let go of the stream, as when it moves the music to a direct output another app has just let go of:
+         * the next samples open another, which waits for that output (Output.open). A track that can be sought in goes
+         * on from where it was heard, as at a resume: what the old stream held went with it. False after [REVIVES].
+         */
+        private fun revive(): Boolean {
+            if (++revived > REVIVES) return false
+            Log.w(TAG, "stream let go of: opened anew")
+            val at = positionMs() // Before shut, which stops the clock it counts by
+            shut()
+            // A seek asked meanwhile, as on the screen, wins: its place is the one wanted.
+            if (seekable && source?.canSeek == true) synchronized(gate) { if (seekTo < 0) seek(at) }
+            return true
         }
 
         /**

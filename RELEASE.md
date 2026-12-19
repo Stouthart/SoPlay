@@ -1,8 +1,14 @@
-<!-- 2.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 2.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 2.2 - December 2026
+
+- **Another app that plays gets the output:** SoPlay pauses and lets go of it, as a device may have one direct output, and Play goes on from where the track was. A call, or another app's sound of a moment, only pauses it, as before.
+- **A stream Android lets go of plays on:** as another app that held the direct output stops, Android may move the music and drop SoPlay's stream, where Now Playing said `Couldn't play that`. SoPlay opens another, on that output once it is free, and goes on from where the track was heard.
+- **The head on a phone:** the first page shows SoPlay, in green, as its tabs name the list, and Now Playing and Settings have `SoPlay ›` before their name wherever it fits whole, not only on a tablet.
 
 ## 2.1 - December 2026
 

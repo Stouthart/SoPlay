@@ -15,10 +15,12 @@
             style="@style/Tiles"
             android:paddingTop="@dimen/under_library_head" />
 
+        <!-- The lists 752dp wide at most with their margins, as Settings and the pages of Intact and Tweakerz; the
+             tiles above fill the width. -->
         <nl.stouthart.soplay.Capped
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:maxWidth="@dimen/list_wide"
+            android:maxWidth="752dp"
             android:paddingHorizontal="16dp">
 
             <ListView

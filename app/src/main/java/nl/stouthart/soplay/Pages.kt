@@ -86,6 +86,8 @@ abstract class Page(protected val a: MainActivity, layout: Int, val key: String)
     val view: View = a.layoutInflater.inflate(layout, a.pages, false)
     private val feet = ArrayList<Pair<View, Int>>() // What scrolls here, each with the room under its last row
     private var fromLibrary = false // The level above is the app's name, whatever is under the page
+    private var own: CharSequence = "" // The page's own name
+    private var alone = false // The app's name alone in the head, in green: the library's tabs name it
 
     init {
         view.findViewById<Glass>(R.id.head).behind = view.findViewById(R.id.behind) // Its head is glass over the rest
@@ -129,13 +131,19 @@ abstract class Page(protected val a: MainActivity, layout: Int, val key: String)
 
     /**
      * The page shows over one named [name]: that is the level above in its head, before its own name, and a tap on it
-     * goes back there. Where the level above is the app's name instead ([head]), that goes to the library, and on the
-     * first page, which is the library, nowhere. Not on a screen too narrow for both (a phone; the app's name takes a
-     * tablet): the page's own name alone.
+     * goes back there. Not on a screen too narrow for both ([BOTH_DP], a phone): the page's own name alone. Where the
+     * level above is the app's name instead ([head]), that goes to the library, and on the first page, which is the
+     * library, nowhere; it shows where it fits whole, else the page's own name alone, as Now Playing and Settings
+     * have it. The library's head on a screen narrower than [BRAND_DP] has the app's name alone, in green: its tabs
+     * name the page.
      */
     fun above(name: CharSequence?) {
         val level = if (fromLibrary) a.getString(R.string.app_name) else name
-        val has = level != null && a.resources.configuration.screenWidthDp >= if (fromLibrary) BRAND_DP else BOTH_DP
+        val width = a.resources.configuration.screenWidthDp
+        alone = key == "library" && width < BRAND_DP
+        showHeading()
+        val has = level != null && !alone && (fromLibrary || width >= BOTH_DP)
+        (find<View>(R.id.heading).parent as Trail).whole = fromLibrary
         val goes = key != "library"
         find<TextView>(R.id.above).apply {
             shown = has
@@ -168,8 +176,17 @@ abstract class Page(protected val a: MainActivity, layout: Int, val key: String)
 
     /** The page's own name in its head. */
     protected fun heading(name: CharSequence) {
-        find<TextView>(R.id.heading).text = name
+        own = name
+        showHeading()
         view.accessibilityPaneTitle = name // TalkBack says it as the page comes
+    }
+
+    /** The page's own name in the head, or the app's name alone, in green ([above]). */
+    private fun showHeading() {
+        find<TextView>(R.id.heading).apply {
+            text = if (alone) a.getString(R.string.app_name) else own
+            setTextColor(a.getColor(if (alone) R.color.success else R.color.text))
+        }
     }
 
     /**

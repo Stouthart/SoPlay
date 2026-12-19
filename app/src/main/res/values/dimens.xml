@@ -8,6 +8,4 @@
     <dimen name="dock">81dp</dimen>
     <!-- Now Playing's column with its margins: wider on a screen too narrow for more, three tiles on a wide one. -->
     <dimen name="now_wide">560dp</dimen>
-    <!-- A list or an album with its margins: six tiles' width at most. -->
-    <dimen name="list_wide">1012dp</dimen>
 </resources>
