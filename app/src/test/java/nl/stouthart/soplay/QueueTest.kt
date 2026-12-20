@@ -29,11 +29,23 @@ class QueueTest {
         try {
             val file = File(dir, "place")
             assertThrows(IOException::class.java) { Queue.keptPlace(file) } // None yet
-            Queue.keepPlace(file, "content://media/external/audio/media/12", 923_000)
-            Queue.keepPlace(file, "http://nas/Été.flac", 61_500) // The later one takes its place
-            assertEquals("http://nas/Été.flac" to 61_500L, Queue.keptPlace(file))
+            Queue.keepPlace(file, Place("content://media/external/audio/media/12", 923_000, 1, "", 41))
+            Queue.keepPlace(file, Place("http://nas/Été.flac", 61_500, 7, "all", 42)) // The later one takes its place
+            val back = Queue.keptPlace(file)
+            assertEquals("http://nas/Été.flac" to 61_500L, back.uri to back.ms)
+            assertEquals(7 to "all", back.index to back.repeat)
+            assertEquals(42L, back.number) // The queue's file it goes with: read with that one alone
             assertEquals(listOf("place"), dir.list()!!.toList()) // Nothing left beside it
             file.writeBytes(file.readBytes().copyOf(10)) // Cut short
+            assertThrows(IOException::class.java) { Queue.keptPlace(file) }
+            // As 2.x wrote it: the track and the time alone, no place in the queue.
+            file.writeBytes(ByteArrayOutputStream().also { DataOutputStream(it).run { Queue.put(this, "http://nas/a.flac"); writeLong(9_000) } }.toByteArray())
+            val old = Queue.keptPlace(file)
+            assertEquals("http://nas/a.flac" to 9_000L, old.uri to old.ms)
+            assertEquals(-1 to null, old.index to old.repeat)
+            assertEquals(0L, old.number) // As 2.x's queue's file has
+            // As a build before the number wrote it: not read, so the queue's file's own place counts.
+            file.writeBytes(ByteArrayOutputStream().also { DataOutputStream(it).run { writeInt(-3); writeInt(5); Queue.put(this, "one"); Queue.put(this, "http://nas/a.flac"); writeLong(9_000) } }.toByteArray())
             assertThrows(IOException::class.java) { Queue.keptPlace(file) }
         } finally {
             dir.deleteRecursively()
@@ -57,7 +69,8 @@ class QueueTest {
         assertTrue(back.shuffle)
         assertEquals("all", back.repeat)
         assertTrue(back.page(0, 0).first.contains("<dc:title>Été</dc:title>"))
-        assertTrue(back.step(1) != 0) // The draw is made anew: there is a next track
+        assertEquals(q.step(1), back.step(1)) // The same draw: what has played doesn't come again
+        assertEquals(q.step(2), back.step(2))
         val empty = Queue()
         read(empty, written(Queue()))
         assertEquals(0, empty.size)
@@ -88,6 +101,42 @@ class QueueTest {
         assertThrows(IOException::class.java) { read(q, many) }
         assertEquals(2, q.size) // As it was
         assertEquals("http://nas/t1.flac", q.current!!.uri)
+    }
+
+    /** A shuffled queue of 2.x had no draw in its file: one is made anew; a draw that isn't every place once isn't read. */
+    @Test
+    fun theDraw() {
+        val q = filled(5).apply { jump(3); shuffle = true }
+        val bytes = written(q)
+        val old = bytes.copyOf(bytes.size - 4 - 4 * 5) // Without the draw, as 2.x wrote it
+        val back = Queue()
+        back.load(DataInputStream(ByteArrayInputStream(old)), drawn = false)
+        assertEquals(3, back.index)
+        assertTrue(back.step(1) != 0)
+        val twice = bytes.clone().also { it[it.size - 1] = it[it.size - 5] } // The last place drawn as the one before it
+        assertThrows(IOException::class.java) { read(Queue(), twice) }
+        val outside = bytes.clone().also { it[it.size - 1] = 9 }
+        assertThrows(IOException::class.java) { read(Queue(), outside) }
+        val stamp = q.stamp
+        q.repeat = "all"
+        q.move(1)
+        assertEquals(stamp, q.stamp) // Not a change of what the queue's file holds
+        q.jump(2)
+        assertTrue(q.stamp != stamp) // A new draw
+    }
+
+    /** A controller can't fill the memory with descriptions: past MAX_CHARS of text, a batch doesn't go in. */
+    @Test
+    fun takesNoMoreTextThanItHolds() {
+        val q = Queue()
+        val big = "x".repeat(1 shl 20) // A megabyte of description
+        assertEquals(1, q.add(List(31) { Item("http://nas/$it.flac", big) }, 0))
+        assertEquals(0, q.add(List(2) { Item("http://nas/b$it.flac", big) }, 0))
+        assertEquals(31, q.size)
+        assertTrue(q.remove(1))
+        assertEquals(31, q.add(List(1) { Item("http://nas/c.flac", big) }, 0)) // Room again
+        q.clear()
+        assertEquals(1, q.add(List(32) { Item("http://nas/$it.flac", "x".repeat((1 shl 20) - 20)) }, 0))
     }
 
     @Test
@@ -179,6 +228,24 @@ class QueueTest {
     }
 
     /** The tracks still to come after the current one, in the draw's order. */
+    @Test
+    fun theLastInPlayOrderIsKnown() {
+        val q = filled(4)
+        assertFalse(Queue().atLast) // Nothing plays
+        q.jump(3)
+        assertFalse(q.atLast)
+        q.jump(4)
+        assertTrue(q.atLast)
+        q.repeat = "all"
+        assertTrue(q.atLast) // Repeat all comes round again, but none follows it
+        q.repeat = ""
+        q.shuffle = true
+        for (place in 1..4) { // In the drawn order: the last of that, whatever its place
+            q.jump(place)
+            assertEquals(q.step(1) == 0, q.atLast)
+        }
+    }
+
     private fun ahead(q: Queue) = generateSequence(1) { it + 1 }.map { q.step(it) }.takeWhile { it != 0 }.map { q.all()[it - 1].uri }.toList()
 
     /** Those that came before it. */

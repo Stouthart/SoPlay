@@ -142,6 +142,10 @@ fun didl(meta: String, tag: String): String? {
     return unescape(field.groupValues[2]).takeIf { it.isNotBlank() }
 }
 
+/** The address of the cover the track's description points to, where it is a web address; null where it isn't. */
+fun didlCover(meta: String): String? =
+    didl(meta, "upnp:albumArtURI")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+
 private val DIDL_DURATION = Regex("""<res\s[^<>]*?\bduration="([^"<]*)"""")
 
 /** The track's length as its description says it, "0:03:45" or "0:03:45.000", in ms; 0 where it doesn't. */
@@ -221,11 +225,12 @@ internal fun addressed(host: String?) = host.isNullOrEmpty() || host.startsWith(
  * Answers commands on [PORT], one connection each, from the local network only and not to this device's addresses
  * that are [shut], [MAX_COMMANDS] at a time and each within [COMMAND_SECONDS]: a caller past either is hung up on, as
  * is one that asks for this device by a name ([addressed]). And a plain GET for a document ([page]: what a path has,
- * or null).
+ * or null), and a controller's following of the room's [events]: those are told as the room comes up, and as it goes.
  */
 class Server(
     private val shut: (InetAddress) -> Boolean,
     private val page: (String) -> Document?,
+    private val events: Events,
     private val handle: (Call) -> Reply,
 ) {
     private var binding: Binding? = null
@@ -233,7 +238,7 @@ class Server(
     private class Binding(val socket: ServerSocket) {
         val clients = ConcurrentHashMap.newKeySet<Socket>()
         val commands = ThreadPoolExecutor(
-            MAX_COMMANDS, MAX_COMMANDS, 0, TimeUnit.SECONDS, SynchronousQueue(),
+            0, MAX_COMMANDS, 30, TimeUnit.SECONDS, SynchronousQueue(), // A thread a command, let go when idle
             { work -> Thread(work, "command") },
         )
         val deadlines = ScheduledThreadPoolExecutor(1) { work -> Thread(work, "command deadline") }
@@ -285,12 +290,16 @@ class Server(
                 }
             }
         }, "server").start()
+        events.open = true
+        events.tell()
         return true
     }
 
     fun stop() {
         val b = binding ?: return
         binding = null
+        events.tell() // Its controllers read the room, and find it gone
+        events.open = false
         b.socket.close()
         b.commands.shutdown()
         for (client in b.clients) client.close()
@@ -312,9 +321,16 @@ class Server(
                 if (length !in 0..MAX_BODY) return
                 val bytes = input.readNBytes(length)
                 if (bytes.size != length) return
+                val out = it.getOutputStream()
+                if (request[0] == "SUBSCRIBE" || request[0] == "UNSUBSCRIBE") {
+                    val answered = events.answer(request[0], request[1], headers, it.inetAddress)
+                    out.write(answered.text.toByteArray(Charsets.ISO_8859_1))
+                    out.flush()
+                    answered.greet?.let(events::greet)
+                    return
+                }
                 val body = String(bytes, Charsets.UTF_8)
                 val call = callOf(request[0], request[1], headers["soapaction"], body, it.localAddress.hostAddress.orEmpty())
-                val out = it.getOutputStream()
                 if (call == null) {
                     val found = if (request[0] == "GET") page(request[1]) else null
                     val status = if (found == null) "404 Not Found" else "200 OK"
@@ -336,7 +352,7 @@ class Server(
                 val status = if (reply.error == 0) "200 OK" else "500 Internal Server Error"
                 out.write(
                     ("HTTP/1.1 $status\r\nCONTENT-LENGTH: ${text.size}\r\nCONTENT-TYPE: $XML\r\n" +
-                        "EXT:\r\nServer: Linux UPnP/1.0 SoPlay/${BuildConfig.VERSION_NAME}\r\nConnection: close\r\n\r\n").toByteArray(),
+                        "EXT:\r\nServer: Android UPnP/1.0 SoPlay/${BuildConfig.VERSION_NAME}\r\nConnection: close\r\n\r\n").toByteArray(),
                 )
                 out.write(text)
                 out.flush()

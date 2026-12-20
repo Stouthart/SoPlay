@@ -276,7 +276,7 @@ class Speaker(private val context: Context, private val id: String, private val 
     /** Volume is Android's media volume, 0 to 100 here: over Bluetooth the headphones apply it. */
     private fun rendering(call: Call): Reply {
         val max = audio.getStreamMaxVolume(stream)
-        fun percent() = (audio.getStreamVolume(stream) * 100f / max).roundToInt()
+        fun percent() = mediaVolume(audio)
         fun step(percent: Int) = (percent.coerceIn(0, 100) * max / 100f).roundToInt()
         return when (call.action) {
             "GetVolume" -> Reply.ok("CurrentVolume" to percent().toString())
@@ -286,7 +286,7 @@ class Speaker(private val context: Context, private val id: String, private val 
             }
             "SetRelativeVolume" -> {
                 // Android has fewer steps than 100: a change too small for one still moves one, in its direction.
-                val by = call.arg("Adjustment")?.toIntOrNull() ?: return Reply.error(402)
+                val by = (call.arg("Adjustment")?.toIntOrNull() ?: return Reply.error(402)).coerceIn(-100, 100)
                 val now = audio.getStreamVolume(stream)
                 val to = step(percent() + by).let { if (it == now) now + by.coerceIn(-1, 1) else it }
                 audio.setStreamVolume(stream, to.coerceIn(0, max), 0)

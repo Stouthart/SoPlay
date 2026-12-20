@@ -5,9 +5,13 @@ import android.Manifest.permission.READ_MEDIA_AUDIO
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -66,6 +71,13 @@ class MainActivity : Activity() {
     private var asking: Dialog? = null // The last question put over a page
     private val main = Handler(Looper.getMainLooper())
     private val refresh = Runnable { show() }
+
+    // The media volume changed, by the keys, the headphones or an app, while the screen is up: Now Playing's line says it.
+    private val volumeChanged = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.getIntExtra(STREAM_EXTRA, -1) == AudioManager.STREAM_MUSIC) (stack.last() as? NowPage)?.volume()
+        }
+    }
     private val ticker = object : Runnable {
         override fun run() {
             tick()
@@ -85,6 +97,8 @@ class MainActivity : Activity() {
         val behind: Behind = findViewById(R.id.pages)
         pages = behind
         dock = findViewById<Glass>(R.id.dock).also { it.behind = behind } // Glass over the page's foot
+        // Taller than its 81dp at a large font size: the page's last row stays clear of it.
+        dock.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot && dock.shown) stack.lastOrNull()?.foot(footRoom()) }
         dockLine = findViewById(R.id.dock_line)
         dockArt = findViewById(R.id.dock_art)
         dockTitle = findViewById(R.id.dock_title)
@@ -123,6 +137,7 @@ class MainActivity : Activity() {
             askNetwork()
         }
         main.post(ticker)
+        registerReceiver(volumeChanged, IntentFilter(VOLUME_CHANGED).apply { addAction(MUTE_CHANGED) }, RECEIVER_NOT_EXPORTED)
     }
 
     // In front again: the output's rate may be another by now, set in another app.
@@ -134,6 +149,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         if (app.listener === refresh) app.listener = null
         main.removeCallbacks(ticker)
+        unregisterReceiver(volumeChanged)
         super.onStop()
     }
 
@@ -236,8 +252,11 @@ class MainActivity : Activity() {
         }
         val screen = resources.displayMetrics
         val wide = minOf((ASK_DP * screen.density).toInt(), screen.widthPixels - (ASK_SIDES_DP * screen.density).toInt())
-        d.window?.setLayout(wide, WindowManager.LayoutParams.WRAP_CONTENT)
         d.show()
+        d.window?.apply { // In the middle of the screen on every device: One UI would put it at the foot
+            setLayout(wide, WindowManager.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.CENTER)
+        }
         asking = d
     }
 
@@ -270,6 +289,9 @@ class MainActivity : Activity() {
         if (by < 0) p.previous() else p.soon { p.jump(0, by) }
     }
 
+    /** The room the mini player takes over a page's foot: its 81dp, or its own height where its text makes it taller. */
+    private fun footRoom() = maxOf(resources.getDimensionPixelSize(R.dimen.dock), dock.height)
+
     /** What plays, the library or a setting changed: the mini player and the page that shows, anew. */
     private fun show() {
         val top = stack.last()
@@ -280,7 +302,7 @@ class MainActivity : Activity() {
         val p = player
         val page = stack.last()
         dock.shown = page.docked && p.uri.isNotEmpty()
-        page.foot(if (dock.shown) resources.getDimensionPixelSize(R.dimen.dock) else 0)
+        page.foot(if (dock.shown) footRoom() else 0)
         if (dock.shown) {
             dockTitle.text = p.title()
             val by = p.by()

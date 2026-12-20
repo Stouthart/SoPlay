@@ -2,6 +2,7 @@ package nl.stouthart.soplay
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -51,15 +52,23 @@ class Square(context: Context, attrs: AttributeSet?) : ImageView(context, attrs)
  * doesn't stretch across a tablet's screen.
  */
 class Capped(context: Context, attrs: AttributeSet?) : FrameLayout(context, attrs) {
-    private val widest: Int
+    private val widestId: Int // Its resource, where it is one: it may be another once a tablet turns (now_wide)
+    private var widest: Int
     private val start = paddingLeft
     private val end = paddingRight
     private var added = 0
 
     init {
         val a = context.obtainStyledAttributes(attrs, intArrayOf(android.R.attr.maxWidth))
+        widestId = a.getResourceId(0, 0)
         widest = a.getDimensionPixelSize(0, Int.MAX_VALUE)
         a.recycle()
+    }
+
+    // The screen turned, and the page isn't made anew: the width is read again.
+    override fun onConfigurationChanged(c: Configuration) {
+        super.onConfigurationChanged(c)
+        if (widestId != 0) widest = resources.getDimensionPixelSize(widestId)
     }
 
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {

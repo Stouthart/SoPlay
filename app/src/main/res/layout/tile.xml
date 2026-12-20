@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- An album as a tile: its cover, square and as wide as the tile, the title on two lines at most and a line under
-     it. The text's room is as tall on every tile, so a row of them stands level. -->
+     it. The text's room is as tall on every tile, so a row of them stands level: 66dp, or more at a large font size
+     (Tiles). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

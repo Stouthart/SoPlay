@@ -247,6 +247,17 @@ class LibraryTest {
     }
 
     @Test
+    fun aQueuedTracksCoverIsItsWebAddress() {
+        val art = "http://192.168.8.2:9790/minimserver/*/music/A*20B/Folder.jpg?x=1&amp;y=2"
+        assertEquals("http://192.168.8.2:9790/minimserver/*/music/A*20B/Folder.jpg?x=1&y=2",
+            didlCover("<dc:title>Birdland</dc:title><upnp:albumArtURI>$art</upnp:albumArtURI>"))
+        assertEquals("https://h/art", didlCover("<upnp:albumArtURI dlna:profileID=\"JPEG_TN\">https://h/art</upnp:albumArtURI>"))
+        assertEquals(null, didlCover("<upnp:albumArtURI>/getaa?s=1&amp;u=x</upnp:albumArtURI>")) // A speaker's own, without a host
+        assertEquals(null, didlCover("<upnp:albumArtURI></upnp:albumArtURI>"))
+        assertEquals(null, didlCover("<dc:title>Birdland</dc:title>"))
+    }
+
+    @Test
     fun anAlbumReadAnewIsTheSameUntilATrackChanges() {
         val was = library(track(1, "One", 7, place = 1), track(2, "Two", 7, place = 2))
         val again = library(track(1, "One", 7, place = 1), track(2, "Two", 7, place = 2))

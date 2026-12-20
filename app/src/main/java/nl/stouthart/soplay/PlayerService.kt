@@ -26,6 +26,12 @@ import java.net.Inet4Address
 
 private const val CHANNEL = "player"
 
+// Android's own word of a volume change, and of muting, with the stream's kind: sent to every app, though not named
+// in its public API.
+const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
+const val MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
+const val STREAM_EXTRA = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+
 // The notification's two numbers: with the media controls, and plain. A change of number has Android take the other
 // one away. Without that the media controls would stay: SoPlay asks for no permission to notify, so Android shows its
 // media notifications alone, and drops a plain one that was to replace them under the same number.
@@ -48,11 +54,11 @@ class PlayerService : Service() {
     private var serving = false // The room is on here: the server and the search's answer are up, or the port was taken
     private var listening = false // For Android's warning below
     private val connectivity: ConnectivityManager get() = getSystemService(ConnectivityManager::class.java)
-    private val server = Server({ connectivity.mobile(it) }, { document(it) }) { speaker.handle(it) }
+    private val server by lazy { Server({ connectivity.mobile(it) }, { document(it) }, app.events) { speaker.handle(it) } }
     private val search = Ssdp({ connectivity.mobile(it) }) { speaker.found(it) }
 
     // A search is heard on the networks there are as the listening starts (Ssdp): it starts anew when Wi-Fi or a
-    // cable comes up later, or gets another address.
+    // cable comes up later, or gets another address. watching: these, and the volume below, are watched.
     private var watching = false
     private val networks = object : ConnectivityManager.NetworkCallback() {
         private var addresses = emptyList<Inet4Address>()
@@ -86,6 +92,13 @@ class PlayerService : Service() {
     // It stays paused until play.
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) = app.player.outputGoing()
+    }
+
+    // The volume, changed here or by the headphones, while the room is up: its controllers are told.
+    private val volume = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.getIntExtra(STREAM_EXTRA, -1) == AudioManager.STREAM_MUSIC) app.events.tell(RENDERING)
+        }
     }
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -136,6 +149,8 @@ class PlayerService : Service() {
             if (room) {
                 portTaken = !server.start()
                 if (!portTaken) {
+                    val changes = IntentFilter(VOLUME_CHANGED).apply { addAction(MUTE_CHANGED) }
+                    registerReceiver(volume, changes, RECEIVER_NOT_EXPORTED)
                     multicast.acquire()
                     search.start()
                     val lan = NetworkRequest.Builder()
@@ -158,7 +173,10 @@ class PlayerService : Service() {
 
     /** The speaker goes: no answer to a search, no server. */
     private fun silent() {
-        if (watching) connectivity.unregisterNetworkCallback(networks)
+        if (watching) {
+            connectivity.unregisterNetworkCallback(networks)
+            unregisterReceiver(volume)
+        }
         watching = false
         search.stop()
         if (multicast.isHeld) multicast.release()

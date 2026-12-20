@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.util.LruCache
 import android.util.Size
 import android.widget.ImageView
@@ -50,11 +51,11 @@ fun cover(address: String, tries: Int = 3, current: () -> Boolean = { true }): B
     null
 }
 
-/** [picture] at 128 pixels on its long side, or as it is where it is smaller. */
-fun thumbnail(picture: Bitmap): Bitmap {
-    val side = maxOf(picture.width, picture.height)
-    if (side <= 128) return picture
-    val scale = 128f / side
+/** [picture] at [side] pixels on its long side, 128 unless said, or as it is where it is smaller. */
+fun thumbnail(picture: Bitmap, side: Int = 128): Bitmap {
+    val long = maxOf(picture.width, picture.height)
+    if (long <= side) return picture
+    val scale = side.toFloat() / long
     return Bitmap.createScaledBitmap(picture, maxOf(1, (picture.width * scale).toInt()), maxOf(1, (picture.height * scale).toInt()), true)
 }
 
@@ -90,34 +91,43 @@ fun localCoverFile(context: Context, uri: String): ByteArray? {
 private const val TILE_SIDE = 384 // An album's cover, on a tile: sharp at its width, small in memory
 private const val ROW_SIDE = 144 // A track's cover in a row of a list: sharp at a row's 48dp, and a long list stays light
 private const val LIST_BYTES = 48 shl 20 // What the lists' covers may take together
+private const val REMOTE_RETRY_MS = 30_000L
 
 /**
- * The covers the lists show, one for an album and one for a track: read on threads of their own, a few at a time, the
- * one asked for last first, so after a fast scroll the rows in sight don't wait for those passed; and kept while memory
- * has room, so a list scrolled back has them at once. All else on the main thread.
+ * The covers the lists show, one for an album and one for a track, a library track's own or the one a track a
+ * controller queued points to: read on threads of their own, a few at a time, the one asked for last first, so after a
+ * fast scroll the rows in sight don't wait for those passed; and kept while memory has room, so a list scrolled back has
+ * them at once. All else on the main thread.
  */
 class Covers(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
-    private val kept = object : LruCache<Long, Bitmap>(LIST_BYTES) { // By album, and by a track as less than nothing
-        override fun sizeOf(key: Long, picture: Bitmap) = picture.byteCount
+    // By album, by a library track as less than nothing, and by a cover's address: one for all the tracks it is of
+    private val kept = object : LruCache<Any, Bitmap>(LIST_BYTES) {
+        override fun sizeOf(key: Any, picture: Bitmap) = picture.byteCount
     }
-    private val none = HashSet<Long>() // Those found to have no cover
-    private val old = HashSet<Long>() // Those kept from before the library was read again: to be read once more
+    private val none = HashSet<Any>() // Library entries found to have no cover
+    private val remoteMisses = LruCache<String, Long>(128) // A remote failure holds only until its retry time
+    private val old = HashSet<Any>() // Those kept from before the library was read again: to be read once more
     /** A cover being read: the views it is for, each once, from whose [tracks], and the [work] that reads it. */
     private class Reading(var tracks: () -> List<Long>) {
         val views = HashSet<ImageView>()
         lateinit var work: Runnable
     }
 
-    private val waiting = HashMap<Long, Reading>() // The covers being read, or waiting to be
-    private val readers = ThreadPoolExecutor(
-        2, 2, 0, TimeUnit.SECONDS,
+    private val waiting = HashMap<Any, Reading>() // The covers being read, or waiting to be
+    private val localReaders = readers("covers")
+    private val remoteReaders = readers("remote covers")
+
+    private fun readers(name: String) = ThreadPoolExecutor(
+        2, 2, 30, TimeUnit.SECONDS,
         object : LinkedBlockingDeque<Runnable>() {
             override fun offer(e: Runnable) = offerFirst(e) // The latest goes first
         },
     ) { work ->
-        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); work.run() }, "covers").apply { isDaemon = true }
-    }
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); work.run() }, name).apply { isDaemon = true }
+    }.apply { allowCoreThreadTimeOut(true) }
+
+    private fun readerFor(key: Any) = if (key is String) remoteReaders else localReaders
 
     /**
      * Shows in [view] the cover of [album]: that of its first track that has one, as an album without a name of its
@@ -128,24 +138,29 @@ class Covers(private val context: Context) {
     /** Shows in [view], a row's, the cover of the library track [track], its own. */
     fun show(view: ImageView, track: Long) = show(view, -track, ROW_SIDE) { listOf(track) }
 
+    /** Shows in [view], a row's, the cover at [address], as a track a controller queued has: fetched as Now Playing's. */
+    fun show(view: ImageView, address: String) = show(view, address, ROW_SIDE) { emptyList() }
+
     /**
      * Shows in [view] the cover kept as [key], the first that one of [tracks] has, at most [side] pixels a side; the
      * note stands there while it comes, and stays where there is none. One kept from before the library was read
      * again shows at once, and is read once more behind it. A view that shows another by the time it has come is left
      * alone.
      */
-    private fun show(view: ImageView, key: Long, side: Int, tracks: () -> List<Long>) {
+    private fun show(view: ImageView, key: Any, side: Int, tracks: () -> List<Long>) {
         view.tag = key
         val have = kept.get(key)
         if (have != null) view.setImageBitmap(have) else view.setImageResource(R.drawable.cover_none)
         waiting[key]?.let { // Asked for already: this view gets it too, and it is the latest asked for again
             it.tracks = tracks
             it.views.add(view)
-            if (readers.remove(it.work)) readers.execute(it.work)
+            val pool = readerFor(key)
+            if (pool.remove(it.work)) pool.execute(it.work)
             return
         }
         val again = old.remove(key)
-        if (!again && (have != null || key in none)) return
+        val missing = if (key is String) (remoteMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime() else key in none
+        if (!again && (have != null || missing)) return
         val reading = Reading(tracks)
         reading.views.add(view)
         waiting[key] = reading
@@ -153,10 +168,14 @@ class Covers(private val context: Context) {
     }
 
     /** Reads [reading]'s cover, and once more where the library was read again meanwhile. */
-    private fun read(key: Long, side: Int, reading: Reading) {
+    private fun read(key: Any, side: Int, reading: Reading) {
         val from = reading.tracks()
         reading.work = Runnable {
-            val picture = from.firstNotNullOfOrNull { localCover(context, trackUri(it), side) }
+            val picture = if (key is String) {
+                cover(key)?.let { thumbnail(it, side) }
+            } else {
+                from.firstNotNullOfOrNull { localCover(context, trackUri(it), side) }
+            }
             main.post {
                 if (old.remove(key)) {
                     read(key, side, reading)
@@ -164,10 +183,10 @@ class Covers(private val context: Context) {
                 }
                 waiting.remove(key)
                 if (picture == null) {
-                    none.add(key)
+                    if (key is String) remoteMisses.put(key, SystemClock.elapsedRealtime() + REMOTE_RETRY_MS) else none.add(key)
                     kept.remove(key)
                 } else {
-                    none.remove(key)
+                    if (key is String) remoteMisses.remove(key) else none.remove(key)
                     kept.put(key, picture)
                 }
                 for (v in reading.views) if (v.tag == key) {
@@ -175,13 +194,17 @@ class Covers(private val context: Context) {
                 }
             }
         }
-        readers.execute(reading.work)
+        readerFor(key).execute(reading.work)
     }
 
-    /** The library was read again, and a file may have got a cover, or another one: one being read now too. */
+    /**
+     * The library was read again, and a file may have got a cover, or another one: one being read now too. A cover at
+     * an address isn't the library's, and stays; one that didn't come is asked for again.
+     */
     fun again() {
         none.clear()
-        old.addAll(kept.snapshot().keys)
-        old.addAll(waiting.keys)
+        remoteMisses.evictAll()
+        kept.snapshot().keys.filterTo(old) { it !is String }
+        waiting.keys.filterTo(old) { it !is String }
     }
 }

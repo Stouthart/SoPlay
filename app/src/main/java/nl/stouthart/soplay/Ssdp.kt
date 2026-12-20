@@ -53,15 +53,15 @@ class Ssdp(private val shut: (InetAddress) -> Boolean, private val answer: (loca
                     val asked = DatagramPacket(buffer, buffer.size)
                     s.receive(asked)
                     if (!asked.address.isSiteLocalAddress) continue
-                    if (!searchedFor(String(asked.data, 0, asked.length, Charsets.ISO_8859_1))) continue
                     try {
+                        if (!searchedFor(String(asked.data, 0, asked.length, Charsets.ISO_8859_1))) continue
                         DatagramSocket().use { reply ->
                             reply.connect(asked.address, asked.port) // Also tells which of this device's addresses it sees
                             if (shut(reply.localAddress)) return@use
                             val text = answer(reply.localAddress.hostAddress.orEmpty()).toByteArray()
                             reply.send(DatagramPacket(text, text.size))
                         }
-                    } catch (e: IOException) {
+                    } catch (e: Exception) { // This one's alone: the next search is answered
                         Log.w(TAG, "send discovery reply", e)
                     }
                 }

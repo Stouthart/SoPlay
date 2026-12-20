@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The line over each disc's tracks, in an album of several: at the track names' edge. -->
+<!-- The line over each disc's tracks, in an album of several: 20dp in from the card's edge, a heading for TalkBack. -->
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     style="@style/Meta"
+    android:accessibilityHeading="true"
     android:paddingHorizontal="20dp"
     android:paddingVertical="10dp" />

@@ -76,9 +76,10 @@
         <item name="android:foreground">@drawable/press</item>
         <item name="android:gravity">center</item>
         <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item> <!-- What doesn't fit at the smallest size Settings gives it. -->
         <item name="android:paddingHorizontal">6dp</item>
         <item name="android:textColor">@color/text</item>
-        <item name="android:textSize">14sp</item> <!-- At most: Settings shrinks Appearance's three when one doesn't fit. -->
+        <item name="android:textSize">14sp</item> <!-- At most: Settings shrinks a row's choices when one doesn't fit. -->
     </style>
 
     <!-- A tab under a page's head (Tabs): its name, and under it the room of the chosen one's line. No ripple under the
@@ -225,6 +226,8 @@
         <item name="android:fontFamily">roboto</item>
         <item name="android:textFontWeight">500</item>
         <item name="android:gravity">center</item>
+        <item name="android:maxLines">1</item> <!-- Its 40dp hold one line: at a large font size the word is cut short. -->
+        <item name="android:ellipsize">end</item>
         <item name="android:textColor">@color/on_accent</item>
         <item name="android:textSize">15sp</item>
     </style>

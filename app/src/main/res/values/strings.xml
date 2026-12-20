@@ -13,12 +13,12 @@
     <string name="unknown">Unknown</string> <!-- An artist or a genre a file doesn't tell. -->
     <string name="various_artists">Various artists</string>
     <plurals name="album_count">
-        <item quantity="one">%1$d album</item>
-        <item quantity="other">%1$d albums</item>
+        <item quantity="one">%1$,d album</item>
+        <item quantity="other">%1$,d albums</item>
     </plurals>
     <plurals name="track_count">
-        <item quantity="one">%1$d track</item>
-        <item quantity="other">%1$d tracks</item>
+        <item quantity="one">%1$,d track</item>
+        <item quantity="other">%1$,d tracks</item>
     </plurals>
     <string name="disc">Disc %1$d</string>
     <string name="loading">Loading…</string>
@@ -60,6 +60,7 @@
          all. No promise beyond Android: a Bluetooth codec at another rate still resamples after it. -->
     <string name="direct_at">Direct %1$s</string>
     <string name="output_at">Output %1$s</string>
+    <string name="volume">Vol %1$d%%</string> <!-- Android's media volume, after the output's rate: "Vol 67%". -->
     <plurals name="underruns">
         <item quantity="one">%1$d underrun</item>
         <item quantity="other">%1$d underruns</item>
@@ -77,8 +78,8 @@
     <string name="failed_host_unreachable">Can\'t connect to %1$s</string>
     <string name="failed_host_silent">%1$s didn\'t answer</string>
     <string name="failed_host_status">%1$s answered %2$d</string>
-    <string name="failed_file_missing">The song is gone</string>
-    <string name="failed_file_unreadable">Can\'t read that song</string>
+    <string name="failed_file_missing">The track is gone</string>
+    <string name="failed_file_unreadable">Can\'t read that track</string>
 
     <!-- Settings. -->
     <string name="settings">Settings</string>

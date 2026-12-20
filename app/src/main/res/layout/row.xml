@@ -38,16 +38,19 @@
             style="@style/Meta" />
     </LinearLayout>
 
-    <!-- Takes the track out of the queue; named by the page. Not focusable, so the row's own tap still counts. -->
+    <!-- Takes the track out of the queue; named by the page. Not focusable, so the row's own tap still counts. A 48dp
+         target, so a tap beside the ring doesn't play the track: the ring stands where a 40dp button's would, the
+         margins taking the rest back. -->
     <ImageView
         android:id="@+id/remove"
-        android:layout_width="40dp"
-        android:layout_height="40dp"
-        android:layout_marginEnd="-4dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_marginStart="-4dp"
+        android:layout_marginEnd="-8dp"
         android:background="@drawable/flat"
         android:contentDescription="@null"
         android:focusable="false"
-        android:padding="9dp"
+        android:padding="13dp"
         android:src="@drawable/ic_remove"
         android:tint="@color/text2"
         android:visibility="gone" />

@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The room's identity and settings belong to this phone: never back them up or transfer them. -->
+<!-- The room's identity, settings and followings belong to this phone: never back them up or transfer them. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="followings" />
+        <exclude domain="file" path="followings.new" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="." />
+        <exclude domain="file" path="followings" />
+        <exclude domain="file" path="followings.new" />
     </device-transfer>
 </data-extraction-rules>

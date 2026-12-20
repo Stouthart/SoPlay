@@ -2,16 +2,18 @@ package nl.stouthart.soplay
 
 import android.Manifest.permission.ACCESS_LOCAL_NETWORK
 import android.Manifest.permission.READ_MEDIA_AUDIO
-import android.media.MediaScannerConnection
 import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -65,13 +67,22 @@ class App : Application() {
     private var readers = 0
     private var generation = -1L // Android's count of changes to its index, as it stood at the last read
 
-    // From the player's own threads: everything that follows a change happens on the main one.
-    private val changed = Runnable { sync() }
+    /** The room's events: who follows what plays here and the volume, kept over a new start of the app; their times
+     * run on while the device sleeps, as a controller's do. */
+    val events = Events(now = { SystemClock.elapsedRealtime() })
+
+    // From the player's own threads: everything that follows a change happens on the main one, the room's event too;
+    // once for changes that come before it runs, as underruns on a weak Bluetooth link do, since it reads them all.
+    private val changed = Runnable {
+        events.tell(TRANSPORT)
+        sync()
+    }
 
     override fun onCreate() {
         super.onCreate()
+        events.keep(File(filesDir, "followings")) // Before the room comes up: its first event goes to them
         covers = Covers(this)
-        player = Player(this, id) { main.post(changed) }
+        player = Player(this, id) { if (!main.hasCallbacks(changed)) main.post(changed) }
         presence = Presence(this, player)
     }
 

@@ -36,18 +36,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 const val TAG = "SoPlay"
 
 private const val KEPT_FILE = "queue" // In the app's own files: what was set to play, and the queue (Player.write)
-private const val KEPT_FORMAT = 2 // That file: this number first, so another make of it is told apart; 1 had no place in a track
+private const val KEPT_FORMAT = 4 // That file: this number first, so another make of it is told apart; 1 had no place in a
+// track, 2 no draw, 3 no number its place's file goes by
 private const val SKIP_BEFORE_SEEK_BLOCKS = 40
 private const val SKIP_BEFORE_SEEK_MS = 400.0 // The first of a track read and dropped before it is sought to a kept place
 private const val RESUME_MIN_MS = 3000L // A place nearer the start than this isn't kept: the track starts over
-private const val RESTART_S = 5 // Past this, Previous goes back to the track's start, as UPnP Deck's does
+private const val RESTART_S = 5 // Past this, Previous goes back to the track's start, as SoDeck's does
 private const val KEEP_AFTER_MS = 1000L // A change is written this long after it, with those that came meanwhile
 private const val SPARE_MS = 2000L // A stopped track's direct output is held this long for the next one (Spare)
-private const val PLACE_FILE = "place" // Beside the queue's file: where in the track it is, alone (Queue.keepPlace)
+private const val PLACE_FILE = "place" // Beside the queue's file: where it is, alone (Queue.keepPlace)
 private const val PLACE_EVERY_MS = 5000L // That is written this often while a track plays: the most a sudden end loses
 private const val LONG_MS = 15 * 60_000L // A track this long, as a podcast's episode, keeps its place (Places)
 private const val NEAR_END_MS = 30_000L // Left this close to its end, it has been heard: it starts over
 private const val REVIVES = 3 // A track's stream that Android lets go of is opened anew this often at most (revive)
+private const val MAX_SAMPLE = 16 shl 20 // A sample of the track larger than this is no audio: a file made to break it
 
 /**
  * What plays: the source's format, the rate the output behind it runs at (0: unknown), and whether that is the
@@ -150,34 +152,56 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         if (!unkept.getAndSet(true)) keeper.schedule({ write() }, KEEP_AFTER_MS, TimeUnit.MILLISECONDS)
     }
 
+    // What the queue's file holds, as last written: the queue's stamp, what was set to play, and its number, which the
+    // place's file is written with, so a place is only ever read with the queue it was in. On the keeper's thread.
+    private var keptStamp = -1
+    private var keptSet = "" to ""
+    private var keptNumber = 0L
+
+    /** The queue, or what is set to play, isn't the one on the storage: a place in it waits for its write. Under lock. */
+    private fun unwritten() = queue.stamp != keptStamp || (transport to transportMeta) != keptSet
+
+    /** What [write] writes of the queue: taken under the lock, written after it. */
+    private class Whole(val stamp: Int, val set: Pair<String, String>, val tracks: (DataOutputStream) -> Unit)
+
     private fun write() {
         if (!unkept.getAndSet(false)) return
         // Taken as it stands under the lock, and written after it: a queue of thousands takes milliseconds to write.
-        val (set, tracks, where) = synchronized(lock) { Triple(transport to transportMeta, queue.saving(), place()) }
-        try {
+        // The queue's file only where the tracks, their order or what is set to play changed: a track's end, a pause,
+        // a seek or repeat change only the place's file, which a queue of thousands would take megabytes to write.
+        val (whole, where) = synchronized(lock) {
+            val whole = if (unwritten()) Whole(queue.stamp, transport to transportMeta, queue.saving()) else null
+            whole to place(if (whole == null) keptNumber else keptNumber + 1)
+        }
+        if (whole != null) try {
             val fresh = File(kept.path + ".new") // Whole, and on the storage itself, before it takes the name
             FileOutputStream(fresh).use { file ->
                 val out = DataOutputStream(file.buffered(1 shl 16))
                 out.writeInt(KEPT_FORMAT)
-                Queue.put(out, set.first)
-                Queue.put(out, set.second)
-                tracks(out)
-                Queue.put(out, where.first)
-                out.writeLong(where.second)
+                out.writeLong(where.number)
+                Queue.put(out, whole.set.first)
+                Queue.put(out, whole.set.second)
+                whole.tracks(out)
+                Queue.put(out, where.uri)
+                out.writeLong(where.ms)
                 out.flush()
                 file.fd.sync() // Else a sudden end of the device soon after can leave the name on an empty file
             }
             if (!fresh.renameTo(kept)) throw IOException("rename")
+            keptStamp = whole.stamp
+            keptSet = whole.set
+            keptNumber = where.number
         } catch (e: IOException) {
             Log.w(TAG, "queue not kept", e)
+            return // Its place would be read with the queue before: both go at the next change
         }
         keepPlace(where)
     }
 
-    /** Writes [where] in the track it is to the place's own file, which is the one read at the start. */
-    private fun keepPlace(where: Pair<String, Long>) {
+    /** Writes [where] it is to the place's own file, which is the one read at the start. */
+    private fun keepPlace(where: Place) {
         try {
-            Queue.keepPlace(placed, where.first, where.second)
+            Queue.keepPlace(placed, where)
         } catch (e: IOException) {
             Log.w(TAG, "place not kept", e)
         }
@@ -188,7 +212,9 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         try {
             val where = synchronized(lock) {
                 if (state != PlayState.PLAYING) return
-                place().also(::leave)
+                val where = place(keptNumber).also(::leave)
+                if (unwritten()) return // Not of the queue on the storage: it goes with that one's write, due
+                where
             }
             keepPlace(where)
         } catch (e: RuntimeException) { // The next one still runs
@@ -197,19 +223,19 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     }
 
     /**
-     * Where in a track it is, to be kept: the track's address and the time in it. While a track plays or is paused,
-     * where it is now; with nothing playing, what the file said at the start, if no Play has taken it yet. Under lock.
+     * Where it is, to be kept: the track's address and the time in it, its place in the queue, and repeat. While a
+     * track plays or is paused, where it is now; with nothing playing, what the file said at the start, if no Play has
+     * taken it yet. To be written, with [number], that of the queue's file it goes with. Under lock.
      */
-    private fun place(): Pair<String, Long> {
-        val w = worker ?: return restUri to restMs
-        return uri to w.positionMs()
+    private fun place(number: Long = 0): Place {
+        val w = worker ?: return Place(restUri, restMs, queue.index, queue.repeat, number)
+        return Place(uri, w.positionMs(), queue.index, queue.repeat, number)
     }
 
     /** Notes where the track is left, for its next start (Places); under lock with the track and its length. */
-    private fun leave(where: Pair<String, Long>) {
-        val (at, ms) = where
+    private fun leave(where: Place) {
         // The length its description tells goes first: it is the one of the track that is set.
-        if (at == uri && localTrack(at)) places.leave(at, ms, didlDuration(meta).takeIf { it > 0 } ?: durationMs)
+        if (where.uri == uri && localTrack(uri)) places.leave(uri, where.ms, didlDuration(meta).takeIf { it > 0 } ?: durationMs)
     }
 
     /** What was kept, at the start; nothing where there is no file, or one that isn't what write wrote. */
@@ -217,30 +243,33 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         try {
             DataInputStream(kept.inputStream().buffered()).use { src ->
                 val format = src.readInt()
-                if (format != 1 && format != KEPT_FORMAT) Queue.bad()
-                val uri = Queue.text(src)
-                val meta = Queue.text(src)
+                if (format !in 1..KEPT_FORMAT) Queue.bad()
+                val number = if (format >= 4) src.readLong() else 0L
+                val set = Queue.text(src) to Queue.text(src)
                 synchronized(lock) {
-                    queue.load(src)
-                    transport = uri
-                    transportMeta = meta
-                    sync()
-                }
-                if (format == KEPT_FORMAT) {
-                    // The place's own file is the later one, where there is one: it is written with this one and
-                    // while a track plays.
-                    val (at, ms) = try {
-                        Queue.keptPlace(placed)
-                    } catch (e: IOException) {
-                        Queue.text(src) to src.readLong()
+                    queue.load(src, drawn = format >= 3)
+                    transport = set.first
+                    transportMeta = set.second
+                    if (format == KEPT_FORMAT) { // Else written anew at the first change, as this make writes it
+                        keptStamp = queue.stamp
+                        keptSet = set
+                        keptNumber = number
                     }
-                    synchronized(lock) {
-                        // Only for the track that is still the one it was kept for.
-                        if (at.isNotEmpty() && at == this.uri && ms >= RESUME_MIN_MS) {
-                            restUri = at
-                            restMs = ms
-                            Log.w(TAG, "kept place: $ms ms in track $track")
-                        }
+                    // The place's own file is the later one, where it goes with this one: it is written after it, at
+                    // every change, and while a track plays. One of another queue isn't, as where the device ended
+                    // between the two writes, or this one's failed: this one's own place then.
+                    val kept = if (format == 1) null else try {
+                        Queue.keptPlace(placed).takeIf { it.number == number }
+                    } catch (e: IOException) {
+                        null
+                    } ?: Place(Queue.text(src), src.readLong())
+                    if (kept?.repeat != null) queue.resume(kept.index, kept.repeat)
+                    sync()
+                    // Only for the track that is still the one it was kept for.
+                    if (kept != null && kept.uri.isNotEmpty() && kept.uri == uri && kept.ms >= RESUME_MIN_MS) {
+                        restUri = kept.uri
+                        restMs = kept.ms
+                        Log.w(TAG, "kept place: ${kept.ms} ms in track $track")
                     }
                 }
             }
@@ -388,7 +417,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     /** The cover of the track [meta] describes, when it is another than the one held: fetched on a thread of its own. */
     private fun fetchCover() {
         val own = localTrack(uri)
-        val url = if (own) uri else didl(meta, "upnp:albumArtURI")?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        val url = if (own) uri else didlCover(meta)
         if (url == artUrl) return
         artUrl = url
         art = null
@@ -477,7 +506,9 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         val w = synchronized(lock) {
             if (restAs != null && state == PlayState.STOPPED) return false // A place kept before stays
             // Read with the thread taken off: a track that ends meanwhile can't move the queue on under it.
-            val (at, ms) = place().also(::leave)
+            val where = place().also(::leave)
+            val at = where.uri
+            val ms = where.ms
             // What plays next isn't where a kept place was. Paused, the place is kept wherever it is.
             val kept = restAs != null && at == uri && (restAs == PlayState.PAUSED || ms >= RESUME_MIN_MS)
             restUri = if (kept) at else ""
@@ -595,16 +626,22 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         }
     }
 
-    /** False for a place the queue hasn't got. The track that plays stops when it is the one removed. */
+    /**
+     * False for a place the queue hasn't got. The track that plays, taken out, makes way for the next, which plays on
+     * as a Sonos speaker's does; paused, or the last in play order, it stops there.
+     */
     fun remove(place: Int): Boolean = inTurn { removeNow(place) }
 
     private fun removeNow(place: Int): Boolean {
-        val loaded = synchronized(lock) { queued && place == queue.index && state != PlayState.STOPPED }
-        if (loaded) halt()
-        return synchronized(lock) { queue.remove(place).also { sync() } }.also {
-            keep()
-            changed()
+        val (loaded, goesOn) = synchronized(lock) {
+            val loaded = queued && place == queue.index && state != PlayState.STOPPED
+            loaded to (loaded && worker != null && state != PlayState.PAUSED && !queue.atLast)
         }
+        if (loaded) halt() // First: a track that ends meanwhile would move the queue on
+        val removed = synchronized(lock) { queue.remove(place).also { sync() } }
+        keep()
+        if (removed && goesOn) playNow() else changed()
+        return removed
     }
 
     fun clear() = inTurn { clearNow() }
@@ -874,8 +911,13 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             }
 
             override fun onSampleDataFound(i: Int, input: MediaParser.InputReader) {
-                var left = input.length.toInt()
-                if (i == track && heldSize + left > held.size) held = held.copyOf(maxOf(held.size * 2, heldSize + left))
+                val length = input.length
+                // What is held of the sample with this, not this alone: a sample may come in many pieces.
+                if (i == track && heldSize + length > MAX_SAMPLE) throw IOException("Sample of ${heldSize + length} bytes")
+                var left = length.toInt()
+                if (i == track && heldSize + left > held.size) {
+                    held = held.copyOf(minOf(MAX_SAMPLE, maxOf(held.size * 2, heldSize + left)))
+                }
                 while (left > 0) {
                     // Another track's bytes are read too, the parser wants them taken, but not over what is held.
                     val n = if (i == track) input.read(held, heldSize, left) else input.read(passed, 0, minOf(left, passed.size))
@@ -899,6 +941,11 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         }
 
         override fun run() {
+            try {
+                Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) // Ahead of the screen's drawing and the fetches
+            } catch (e: Exception) { // Android may not let an app have it: it plays all the same
+                Log.w(TAG, "playing: priority", e)
+            }
             try {
                 while (!quit) {
                     if (!one()) break // Stopped, not ended
@@ -943,7 +990,10 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     underruns = 0 // Of the track that played, not of what comes
                     true
                 }
-                if (stopped) changed()
+                if (stopped) {
+                    keep() // A track set to play, played to its end, starts over: its place goes
+                    changed()
+                }
             }
         }
 

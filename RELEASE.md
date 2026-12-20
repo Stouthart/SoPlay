@@ -1,8 +1,28 @@
-<!-- 2.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.0 - December 2026
+
+- **The room tells SoDeck of each change:** a controller can follow what plays and the volume, as at a Sonos speaker, and SoDeck 5.0 then reads the room as something changes rather than every few seconds. A change on the device itself, from its screen, its volume keys or the headphones' buttons, shows in SoDeck at once, and so does the room going off. In between, the device's Wi-Fi is left at rest, and on most devices with it the Bluetooth that shares its radio. An event has two seconds from setting out or doesn't go, a slow controller holds up no other, and a controller that takes none three times in a row is told no more.
+- **Shuffle keeps its order** over the next start: what has played doesn't come round again.
+- **Far less writing:** the queue is written when it changes, not at every track, pause and seek; the place in it goes to a small file of its own. A queue of 10,000 tracks wrote 8.6 MB at each.
+- **Steadier playback:** the player's own thread goes before the screen's drawing and the fetches, and a burst of changes, as underruns on a weak Bluetooth link, updates the screen, the notification and SoDeck once.
+- **Large font sizes:** album tiles keep their line under the title, Settings' choices keep their units and its buttons their words, and the mini player leaves the last row clear. A failure on Now Playing has two lines, so its reason shows whole.
+- **Counts read 1,733**, in Settings as in the heads.
+- **The queue's ⊖** takes a tap within 48 dp, so a near miss no longer plays the track.
+- **TalkBack** reads a page's head before its list, a disc's line as a heading, and SoPlay's name in the head once.
+- **A tablet turned** gives Now Playing the width of its new side.
+- **Safer room:** a controller can't fill the device's memory with a queue of huge descriptions, a file can't with a sample of gigabytes, and a volume step past 100 no longer mutes. The README says plainly which networks the room answers.
+- **The room is followed over a new start** of the app or the device: the followings are kept in a file, with their events' numbers, and as the room comes up each is told, the volume's too. They aren't backed up or carried to another device.
+- **The volume:** after the output's rate on Now Playing, in gray, Android's media volume, as `Direct 44.1 kHz · Vol 67%`; it follows the volume keys, and mute. The underruns come before the output's name, so a long name is what the line cuts short.
+- **The queue's covers:** a track a controller queued from the network shows its cover in the queue too, as on Now Playing. One that didn't come, as while the controller started anew, is asked for again when its row shows again, and those covers no longer hold up the library's.
+- **The queue's ⊖ on the playing track** plays the next one, as a Sonos room does; paused, or on the last, it stops as before. **Clear queue**'s question sits in the middle of the screen, and an empty queue's message has the library's margins.
+- **Smaller fixes:** on an Android whose player SoPlay doesn't know, the direct output is tried once, not at each track, which cost memory every time; a track set to play that played to its end starts over at the next start; a discovery search the room can't read no longer ends its answers to the next ones; `The track is gone` and `Can't read that track`, as the rest of the app says track.
+
+Upgrading from 2.2: nothing to do. The queue, its place, shuffle and repeat stay as they were; at the first change they are written in 3.0's way, and a shuffle's order is kept from then on.
 
 ## 2.2 - December 2026
 

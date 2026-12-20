@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 /** The platform's native player with the direct flag: direct.c. */
 object Direct {
@@ -227,6 +228,10 @@ private class WidenedOutput(private val wide: Output) : Output by wide {
         return if (taken < 0) taken else taken / 3 * 2
     }
 }
+
+/** Android's media volume, 0 to 100: its step of the steps it has, where the music plays now; 0 while muted. */
+fun mediaVolume(audio: AudioManager): Int =
+    (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)).roundToInt()
 
 /**
  * What the music plays to, by the name Android has for it: a USB DAC's, the headphones'. Not the phone's own

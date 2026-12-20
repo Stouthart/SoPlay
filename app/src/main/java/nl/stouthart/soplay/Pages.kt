@@ -90,7 +90,14 @@ abstract class Page(protected val a: MainActivity, layout: Int, val key: String)
     private var alone = false // The app's name alone in the head, in green: the library's tabs name it
 
     init {
-        view.findViewById<Glass>(R.id.head).behind = view.findViewById(R.id.behind) // Its head is glass over the rest
+        val head = view.findViewById<Glass>(R.id.head)
+        val behind = view.findViewById<Behind>(R.id.behind)
+        head.behind = behind // Its head is glass over the rest
+        // TalkBack reads the head first, though it comes after the rest it's drawn over: not a whole list before it.
+        // Both are marked, as a link between views TalkBack doesn't see is dropped.
+        head.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        behind.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        head.accessibilityTraversalBefore = R.id.behind
     }
 
     /** The mini player shows over its foot. */
@@ -149,6 +156,8 @@ abstract class Page(protected val a: MainActivity, layout: Int, val key: String)
             shown = has
             text = level
             contentDescription = if (has && goes) a.getString(R.string.back_to, level) else null
+            // The app's name goes where the icon goes, which TalkBack names so already: once is enough.
+            importantForAccessibility = if (fromLibrary) View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             if (goes) setOnClickListener { if (fromLibrary) a.home() else a.close() }
         }
         find<View>(R.id.sep).shown = has
@@ -325,6 +334,10 @@ class Tiles(private val a: MainActivity, private val albums: List<Album>, privat
         val tile = view.tag as? Tile ?: Tile(view).also {
             view.tag = it
             it.art.rounded(12)
+            // The text's room: two lines of title and the one under it, at the font size set; its 66dp at least.
+            val room = it.title.parent as View
+            val needs = 2 * it.title.lineHeight + (2 * a.resources.displayMetrics.density).toInt() + maxOf(it.meta.lineHeight, it.meta.minHeight)
+            if (needs > room.layoutParams.height) room.layoutParams.height = needs
         }
         val album = albums[i]
         a.app.covers.show(tile.art, album)
@@ -736,6 +749,9 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         })
     }
 
+    /** The media volume changed: the output's line says its new percent. */
+    fun volume() = output(a.player)
+
     /** One of Quick skip's buttons: [seconds] on from where the track is, or back when negative. */
     private fun quick(button: View, number: Int, name: Int, seconds: Int) {
         button.shown = true
@@ -807,6 +823,7 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         val f = p.playing
         val failure = p.failure
         format.shown = true
+        if (format.maxLines != if (failure != null) 2 else 1) format.maxLines = if (failure != null) 2 else 1 // Its why whole
         when {
             failure != null -> {
                 format.text = failure.say(a)
@@ -832,8 +849,8 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
 
     /**
      * What the output runs at, the direct one named: green at the track's own rate, in the warning color when
-     * Android's mixer resamples. Then what Android calls where it plays to, in the line's own color, and in the
-     * warning color the times it ran out of sound.
+     * Android's mixer resamples. Then Android's media volume, and in the warning color the times it ran out of
+     * sound. The output's name comes last, so a long name doesn't hide the warning.
      */
     private fun output(p: Player) {
         val f = p.playing
@@ -841,11 +858,14 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         output.shown = f != null && (f.outputRate != 0 || dry > 0)
         if (f == null || !output.shown) return
         val line = SpannableStringBuilder()
+        var device: String? = null
         if (f.outputRate != 0) {
             line.append(a.getString(if (f.direct) R.string.direct_at else R.string.output_at, khz(f.outputRate)))
             val rated = a.getColor(if (f.outputRate == f.rate) R.color.success else R.color.warning) // Green: not resampled
             line.setSpan(ForegroundColorSpan(rated), 0, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            outputName(a.getSystemService(AudioManager::class.java))?.let { line.append(" · ").append(it) }
+            val audio = a.getSystemService(AudioManager::class.java)
+            line.append(" · ").append(a.getString(R.string.volume, mediaVolume(audio)))
+            device = outputName(audio)
         }
         if (dry > 0) {
             val from = line.length
@@ -853,6 +873,7 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
             line.append(a.resources.getQuantityString(R.plurals.underruns, dry, dry))
             line.setSpan(ForegroundColorSpan(a.getColor(R.color.warning)), from, line.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        device?.let { line.append(" · ").append(it) }
         output.text = line
     }
 }
@@ -872,13 +893,17 @@ class QueuedPage(a: MainActivity) : Page(a, R.layout.page_list, "queue") {
     private val rows = Rows(a, { tracks.size }) { i, row ->
         val item = tracks[i]
         row.art.shown = true
-        // A library track's cover is its own file's; another track, as one a controller queued, has the note.
+        // A library track's cover is its own file's; another track's, as one a controller queued, the one its
+        // description points to, as Now Playing shows; the note where it points to none.
         val id = trackId(item.uri)
-        if (id != null) {
-            a.app.covers.show(row.art, id)
-        } else {
-            row.art.tag = null
-            row.art.setImageResource(R.drawable.cover_none)
+        val address = if (id == null) didlCover(item.meta) else null
+        when {
+            id != null -> a.app.covers.show(row.art, id)
+            address != null -> a.app.covers.show(row.art, address)
+            else -> {
+                row.art.tag = null
+                row.art.setImageResource(R.drawable.cover_none)
+            }
         }
         val title = didl(item.meta, "dc:title") ?: item.uri
         row.text(title, detail(item.meta), playing = i + 1 == at)
@@ -1016,6 +1041,7 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             }
         }
         row.choose(ReadAhead.CHOICES.indexOf(ReadAhead.get(a)))
+        fit(row)
     }
 
     /** How much silence the output plays before the sound at each start of its stream (Resync delay): from the next start on. */
@@ -1031,6 +1057,7 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             }
         }
         row.choose(ResyncDelay.CHOICES.indexOf(ResyncDelay.get(a)))
+        fit(row)
     }
 
     /** Off, On: Android's media controls for what plays, there or gone at once. */
@@ -1043,6 +1070,7 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             a.app.service?.update()
         }
         row.choose(if (MediaControls.get(a)) 1 else 0)
+        fit(row)
     }
 
     /** Off, or how far Now Playing's two skip buttons go: from its next opening on. */
@@ -1058,6 +1086,7 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             }
         }
         row.choose(QuickSkip.CHOICES.indexOf(QuickSkip.get(a)))
+        fit(row)
     }
 
     /** System, Light, Dark: Android recreates the screen in the new mode, on this page. */
@@ -1070,7 +1099,13 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             // The pill slides first: a new mode has Android rebuild the screen, which would cut the slide short.
             row.choose(i, slide = true) { Appearance.set(a, i) }
         }
-        // The labels at one size: the largest, from 14 sp down to 11, at which the longest fits its third of the row.
+        fit(row)
+    }
+
+    /** A row's labels at one size: the largest, from 14 sp down to 11, at which the longest fits its share of the row,
+     * as a large font size would cut them short (past 11 sp, an ellipsis does). */
+    private fun fit(row: Choices) {
+        val choices = Array(row.childCount) { row.getChildAt(it) as TextView }
         choices[0].addOnLayoutChangeListener { v, l, _, r, _, ol, _, or, _ ->
             if (r - l == or - ol) return@addOnLayoutChangeListener // Only on a new width.
             val t = v as TextView
