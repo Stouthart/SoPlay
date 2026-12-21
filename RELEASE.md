@@ -1,8 +1,15 @@
-<!-- 3.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.1 - December 2026
+
+- **The room says it's here:** as it comes up, and as the device's address changes, it tells the network so, three times over three seconds; as it goes off, that it goes. SoDeck 5.1 lists the room or drops it at once, rather than at its next search.
+- **The track that plays stays in view:** while it shows, the queue and a list of tracks follow it as it moves on or back, just far enough, up or down; a list you scrolled away from it stays where it is.
+
+Upgrading from 3.0: nothing to do.
 
 ## 3.0 - December 2026
 

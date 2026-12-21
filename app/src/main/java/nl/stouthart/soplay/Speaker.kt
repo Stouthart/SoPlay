@@ -59,6 +59,9 @@ class Speaker(private val context: Context, private val id: String, private val 
         outputNamed
     }
 
+    /** The room's announcement: here, reached at [local], or going, for none. */
+    fun announcement(local: String?) = ssdpNotice(id, local?.let { location(it) })
+
     /** The answer to a search for [SEARCH_TARGET]. */
     fun found(local: String) = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\nLOCATION: ${location(local)}\r\n" +
         "SERVER: Android UPnP/1.0 SoPlay/${BuildConfig.VERSION_NAME}\r\nST: $SEARCH_TARGET\r\nUSN: uuid:$id::$SEARCH_TARGET\r\n\r\n"

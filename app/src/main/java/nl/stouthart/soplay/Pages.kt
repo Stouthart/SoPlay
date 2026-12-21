@@ -1,5 +1,6 @@
 package nl.stouthart.soplay
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Paint
@@ -11,6 +12,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.AbsListView
 import android.widget.BaseAdapter
@@ -373,6 +375,41 @@ private fun ListView.fill(a: MainActivity, tracks: List<Track>): Rows {
     return rows
 }
 
+/**
+ * Follows the track that plays from list position [was] to [now] (-1: not in the list): brings [now]'s row into view,
+ * the least way up or down, when [was]'s showed, in part, between the list's paddings (under the head, above the mini
+ * player); a list scrolled away from it stays where it is. At once where animations are off.
+ */
+fun ListView.follow(was: Int, now: Int) {
+    if (now !in 0 until count || now == was || !shows(was)) return
+    if (ValueAnimator.areAnimatorsEnabled()) {
+        smoothScrollToPosition(now) // Within the paddings, and not at all where the row shows whole
+        return
+    }
+    val row = getChildAt(now - firstVisiblePosition)
+    val top = listPaddingTop
+    val bottom = height - listPaddingBottom
+    if (row != null && row.top >= top && row.bottom <= bottom) return
+    val offset = if (now < firstVisiblePosition || row != null && row.top < top) 0 else {
+        // An off-screen track need not be as tall as the first child, which can be a disc heading.
+        val rowHeight = row?.height ?: adapter.getView(now, null, this).let {
+            it.measure(
+                MeasureSpec.makeMeasureSpec(width - listPaddingLeft - listPaddingRight, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            )
+            it.measuredHeight
+        }
+        (bottom - top - rowHeight).coerceAtLeast(0)
+    }
+    setSelectionFromTop(now, offset)
+}
+
+/** Whether the row at [position] shows, in part at least, between the list's paddings. */
+private fun ListView.shows(position: Int): Boolean {
+    val row = if (position < 0) null else getChildAt(position - firstVisiblePosition)
+    return row != null && row.bottom > listPaddingTop && row.top < height - listPaddingBottom
+}
+
 private fun Album.year() = if (year > 0) year.toString() else ""
 
 /**
@@ -456,8 +493,10 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
     private fun lists(library: Library) {
         if (library === filled) { // As it stands, where it was scrolled to
             if (songs != null && a.player.uri != playing) {
+                val was = playing
                 playing = a.player.uri
                 songs?.notifyDataSetChanged()
+                rows.follow(library.songs.rowOf(was), library.songs.rowOf(playing))
             }
             return
         }
@@ -556,8 +595,10 @@ class AlbumsPage(a: MainActivity, private val artist: Artist) : Page(a, R.layout
 }
 
 /** A genre's or a playlist's tracks, a list as all songs are ([fill]). */
-abstract class TracksPage(a: MainActivity, key: String, title: String, tracks: List<Track>) : Page(a, R.layout.page_list, key) {
+abstract class TracksPage(a: MainActivity, key: String, title: String, private val tracks: List<Track>) :
+    Page(a, R.layout.page_list, key) {
     private val rows: Rows
+    private val list: ListView = find(R.id.rows)
     private var playing = a.player.uri // The track that has its name in green
 
     init {
@@ -565,7 +606,6 @@ abstract class TracksPage(a: MainActivity, key: String, title: String, tracks: L
         count(tracks.size)
         playAll(tracks)
         action(R.drawable.ic_settings, R.string.settings) { a.open(SettingsPage(a)) }
-        val list: ListView = find(R.id.rows)
         scrolls(list)
         tabs(list)
         rows = list.fill(a, tracks)
@@ -573,8 +613,10 @@ abstract class TracksPage(a: MainActivity, key: String, title: String, tracks: L
 
     override fun show() {
         if (!readAnew() && a.player.uri == playing) return
+        val was = playing
         playing = a.player.uri
         rows.notifyDataSetChanged()
+        if (playing != was) list.follow(tracks.rowOf(was), tracks.rowOf(playing))
     }
 }
 
@@ -598,6 +640,7 @@ class AlbumPage(a: MainActivity, private val album: Album) : Page(a, R.layout.pa
     // The list's lines: a track by its index among the album's, or the line over a disc's as less than nothing
     private val lines = ArrayList<Int>()
     private val numbered = album.tracks.all { it.number > 0 } // As Deck: all of them, or none
+    private val list: ListView = find(R.id.rows)
     private var playing = a.player.uri // The track that has its name in green
 
     override fun current(library: Library) = library.albums.firstOrNull { it.id == album.id }?.same(album) == true
@@ -643,7 +686,6 @@ class AlbumPage(a: MainActivity, private val album: Album) : Page(a, R.layout.pa
             }
             lines.add(i)
         }
-        val list: ListView = find(R.id.rows)
         scrolls(list)
         tabs(list)
         list.adapter = rows
@@ -671,9 +713,14 @@ class AlbumPage(a: MainActivity, private val album: Album) : Page(a, R.layout.pa
 
     override fun show() {
         if (!readAnew() && a.player.uri == playing) return
+        val was = playing
         playing = a.player.uri
         rows.notifyDataSetChanged()
+        if (playing != was) list.follow(line(was), line(playing))
     }
+
+    /** The list's line of the album's track at [uri]; -1 for none of them. */
+    private fun line(uri: String) = album.tracks.rowOf(uri).let { if (it < 0) -1 else lines.indexOf(it) }
 }
 
 /**
@@ -940,6 +987,8 @@ class QueuedPage(a: MainActivity) : Page(a, R.layout.page_list, "queue") {
         val v = p.queueVersion
         val now = if (p.queued) p.track else 0
         if (readAnew() || v != version || now != at) {
+            val was = at
+            val previous = tracks.getOrNull(was - 1)
             if (v != version) {
                 tracks = p.queueTracks
                 count(tracks.size)
@@ -950,6 +999,7 @@ class QueuedPage(a: MainActivity) : Page(a, R.layout.page_list, "queue") {
             at = now
             list.shown = tracks.isNotEmpty()
             rows.notifyDataSetChanged()
+            if (placed && previous != null && previous !== tracks.getOrNull(at - 1)) list.follow(was - 1, at - 1)
         }
         if (!placed && tracks.isNotEmpty()) {
             placed = true

@@ -52,6 +52,19 @@ data class Track(
     fun item() = Item(uri, describe(this))
 }
 
+/** The row of [uri], or -1 if the track isn't in this list or is listed more than once. */
+internal fun List<Track>.rowOf(uri: String): Int {
+    val id = trackId(uri) ?: return -1
+    if (trackUri(id) != uri) return -1
+    var row = -1
+    for (i in indices) {
+        if (this[i].id != id) continue
+        if (row >= 0) return -1
+        row = i
+    }
+    return row
+}
+
 /**
  * [t]'s description (DIDL-Lite), as a music server writes a track's: what the screen here and a controller show of
  * it. The cover's address is the speaker's own kind, without a host: a controller asks this device for it.

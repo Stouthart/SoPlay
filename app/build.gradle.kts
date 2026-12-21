@@ -36,8 +36,8 @@ android {
         applicationId = "nl.stouthart.soplay"
         minSdk = 34 // Android 14
         targetSdk = 37
-        versionCode = 10
-        versionName = "3.0"
+        versionCode = 11
+        versionName = "3.1"
     }
 
     sourceSets {

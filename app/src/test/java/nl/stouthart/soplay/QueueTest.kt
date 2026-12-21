@@ -354,4 +354,45 @@ class QueueTest {
         assertFalse(searchedFor(head + "ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n"))
         assertFalse(searchedFor("NOTIFY * HTTP/1.1\r\nST: $SEARCH_TARGET\r\n\r\n"))
     }
+
+    @Test
+    fun announces() {
+        val where = "http://192.168.8.103:1400/xml/device_description.xml"
+        val alive = ssdpNotice("abc", where)
+        assertTrue(alive.startsWith("NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"))
+        assertTrue("LOCATION: $where\r\n" in alive)
+        assertTrue("NT: $SEARCH_TARGET\r\nNTS: ssdp:alive\r\n" in alive)
+        assertTrue("USN: uuid:abc::$SEARCH_TARGET\r\n" in alive)
+        assertTrue(alive.endsWith("\r\n\r\n"))
+        val bye = ssdpNotice("abc", null)
+        assertTrue("NTS: ssdp:byebye\r\n" in bye)
+        assertTrue("USN: uuid:abc::$SEARCH_TARGET\r\n\r\n" in bye)
+        assertFalse("LOCATION" in bye)
+        assertFalse("CACHE-CONTROL" in bye)
+        assertFalse(searchedFor(alive)) // Its own notice is never a search it answers
+        assertFalse(searchedFor(bye))
+    }
+
+    @Test
+    fun onlyTheCurrentRoomStateSendsItsRemainingNotices() {
+        val pending = mutableListOf<Pair<Long, () -> Unit>>()
+        val sent = mutableListOf<String>()
+        val schedule = NoticeSchedule { delay, send -> pending.add(delay to send) }
+        fun runNext(delay: Long) {
+            val i = pending.indexOfFirst { it.first == delay }
+            pending.removeAt(i).second()
+        }
+
+        val first = schedule.change()
+        schedule.burst(first, longArrayOf(0, 1_000, 3_000)) { sent.add("old alive") }
+        runNext(0)
+        schedule.burst(schedule.change(), longArrayOf(0, 200)) { sent.add("bye") }
+        runNext(0)
+        schedule.burst(schedule.change(), longArrayOf(0, 1_000, 3_000)) { sent.add("new alive") }
+        runNext(0)
+        runNext(200) // The old goodbye must not remove the room that just came back.
+        for ((_, send) in pending.sortedBy { it.first }) send()
+
+        assertEquals(listOf("old alive", "bye", "new alive", "new alive", "new alive"), sent)
+    }
 }

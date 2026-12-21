@@ -55,10 +55,11 @@ class PlayerService : Service() {
     private var listening = false // For Android's warning below
     private val connectivity: ConnectivityManager get() = getSystemService(ConnectivityManager::class.java)
     private val server by lazy { Server({ connectivity.mobile(it) }, { document(it) }, app.events) { speaker.handle(it) } }
-    private val search = Ssdp({ connectivity.mobile(it) }) { speaker.found(it) }
+    private val search = Ssdp({ connectivity.mobile(it) }, { speaker.found(it) }) { speaker.announcement(it) }
 
     // A search is heard on the networks there are as the listening starts (Ssdp): it starts anew when Wi-Fi or a
-    // cable comes up later, or gets another address. watching: these, and the volume below, are watched.
+    // cable comes up later, or gets another address, and says it's here, at that address; it doesn't say it goes,
+    // as the room stays. watching: these, and the volume below, are watched.
     private var watching = false
     private val networks = object : ConnectivityManager.NetworkCallback() {
         private var addresses = emptyList<Inet4Address>()
@@ -178,7 +179,7 @@ class PlayerService : Service() {
             unregisterReceiver(volume)
         }
         watching = false
-        search.stop()
+        search.stop(goodbye = true) // The room goes: a controller that listens lets it go at once
         if (multicast.isHeld) multicast.release()
         server.stop()
         portTaken = false

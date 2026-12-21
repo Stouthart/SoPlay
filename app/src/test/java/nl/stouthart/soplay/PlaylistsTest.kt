@@ -52,4 +52,16 @@ class PlaylistsTest {
         assertEquals(emptyList<Long>(), ids("c.mp3", "gone.mp3")) // Two have that name; none has the other
         assertEquals(listOf(1L, 2L), ids("a.mp3", "x\u0000y.mp3", "Old/b.mp3")) // A line that is no path costs itself alone
     }
+
+    @Test
+    fun followingAPlaylistDoesNotPickTheFirstCopyOfARepeatedTrack() {
+        val one = Track(1, "One", "", "", 1, "", "", 0, 0, 0, 0, "", 0, 0)
+        val two = one.copy(id = 2)
+        val playlist = listOf(one, two, one)
+
+        assertEquals(-1, playlist.rowOf(one.uri))
+        assertEquals(1, playlist.rowOf(two.uri))
+        assertEquals(-1, playlist.rowOf("http://nas/two.mp3"))
+        assertEquals(-1, playlist.rowOf(two.uri.replaceAfterLast('/', "02")))
+    }
 }
