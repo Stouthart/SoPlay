@@ -5,8 +5,10 @@ import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -129,6 +131,11 @@ fun trackId(uri: String): Long? = if (LOCAL_TRACK.matches(uri)) uri.substringAft
 /** Whether [uri] is a file of this device's own library, as the library names one: by its number in Android's index. */
 fun localTrack(uri: String) = trackId(uri) != null
 
+private val DECK_SERVICE = Regex("""^https?://[^/?#]+/file\?(?:[^#]*&)?u=x-sonos-http%3A""", RegexOption.IGNORE_CASE)
+
+/** Whether [url] is SoDeck's address for a music service's track, as Qobuz's (/file?u=x-sonos-http:…): it takes a quality. */
+fun deckService(url: String) = DECK_SERVICE.containsMatchIn(url)
+
 /** What the player opens for [uri]: the address [streamUrl] finds behind it, or a library file's own. Null: neither. */
 fun playable(uri: String): String? = streamUrl(uri) ?: uri.takeIf(::localTrack)
 
@@ -222,8 +229,8 @@ private val IPV4_HOST = Regex("""\d{1,3}(\.\d{1,3}){3}(:\d+)?""")
 internal fun addressed(host: String?) = host.isNullOrEmpty() || host.startsWith("[") || IPV4_HOST.matches(host)
 
 /**
- * Answers commands on [PORT], one connection each, from the local network only and not to this device's addresses
- * that are [shut], [MAX_COMMANDS] at a time and each within [COMMAND_SECONDS]: a caller past either is hung up on, as
+ * Answers commands on [PORT], one connection each, from the local network's other devices only ([outside]) and not to
+ * this device's addresses that are [shut], [MAX_COMMANDS] at a time and each within [COMMAND_SECONDS]: a caller past either is hung up on, as
  * is one that asks for this device by a name ([addressed]). And a plain GET for a document ([page]: what a path has,
  * or null), and a controller's following of the room's [events]: those are told as the room comes up, and as it goes.
  */
@@ -264,7 +271,7 @@ class Server(
                     if (!s.isClosed) Log.w(TAG, "accept command", e)
                     break
                 }
-                if (!local(client.inetAddress) || shut(client.localAddress)) {
+                if (!outside(client.inetAddress, client.localAddress) || shut(client.localAddress)) {
                     client.close()
                     continue
                 }
@@ -378,6 +385,20 @@ class Server(
         }
         return null
     }
+}
 
-    private fun local(a: InetAddress) = a.isSiteLocalAddress || a.isLoopbackAddress || a.isLinkLocalAddress
+/**
+ * Whether a caller at [remote], reaching this device at [local], is another device of the local network: a private
+ * address that isn't one of this device's own, of any of its networks. An app on this device, by loopback or by an
+ * address of the device's own (which it then calls from, or binds to), is refused: it would read the queue and the
+ * library's covers without asking for the music. Where the device's addresses can't be read, no one is let in.
+ */
+internal fun outside(remote: InetAddress, local: InetAddress, owned: (InetAddress) -> Boolean = ::ownAddress) =
+    (remote.isSiteLocalAddress || remote.isLinkLocalAddress) && remote != local && !owned(remote)
+
+private fun ownAddress(address: InetAddress) = try {
+    NetworkInterface.getByInetAddress(address) != null
+} catch (e: SocketException) {
+    Log.w(TAG, "checking a room caller's address", e)
+    true // Don't admit a caller where the local addresses couldn't be checked.
 }

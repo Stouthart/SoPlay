@@ -335,6 +335,37 @@ class QueueTest {
         assertTrue(q.version > v)
     }
 
+    /** Tracks whose descriptions would make an answer too large for SoDeck come in more than one page; none is lost. */
+    @Test
+    fun longDescriptionsTakeMoreThanOnePage() {
+        val meta = "$DIDL_HEAD<item><dc:description>${"x".repeat(1_000_000)}</dc:description></item></DIDL-Lite>"
+        val q = Queue()
+        q.add((1..8).map { Item("http://nas/$it.flac", meta) }, 0)
+        val (first, n) = q.page(0, 100)
+        assertEquals(6, n)
+        assertTrue(first.length <= 6 shl 20)
+        val (next, rest) = q.page(n, 100)
+        assertEquals(2, rest)
+        assertTrue("id=\"Q:0/7\"" in next && "id=\"Q:0/8\"" in next)
+    }
+
+    /** A track's description that holds another track, or a document of its own, is left out: its address stays. */
+    @Test
+    fun aDescriptionHoldingAnotherIsLeftOut() {
+        val two = "<DIDL-Lite><item id=\"1\"><dc:title>A</dc:title></item><item id=\"2\"><dc:title>B</dc:title></item></DIDL-Lite>"
+        val inner = "<DIDL-Lite><item id=\"1\"><dc:title>C</dc:title><desc><DIDL-Lite></DIDL-Lite></desc></item></DIDL-Lite>"
+        val escaped = "<DIDL-Lite><item id=\"1\"><dc:title>Fav</dc:title>" +
+            "<r:resMD>&lt;DIDL-Lite&gt;&lt;item id=&quot;x&quot;&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</r:resMD></item></DIDL-Lite>"
+        val q = Queue()
+        q.add(listOf(Item("http://nas/1.flac", two), Item("http://nas/2.flac", inner), Item("http://nas/3.flac", escaped)), 0)
+        val (all, n) = q.page(0, 0)
+        assertEquals(3, n)
+        assertEquals(all, 3, Regex("<item ").findAll(all).count())
+        assertTrue(all, "<item id=\"Q:0/1\" parentID=\"Q:0\" restricted=\"true\"><res protocolInfo=\"http-get:*:*:*\">http://nas/1.flac</res></item>" in all)
+        assertTrue(all, "<item id=\"Q:0/2\" parentID=\"Q:0\" restricted=\"true\"><res protocolInfo=\"http-get:*:*:*\">http://nas/2.flac</res></item>" in all)
+        assertTrue(all, "<dc:title>Fav</dc:title><r:resMD>&lt;DIDL-Lite&gt;" in all) // Escaped, it is text: kept
+    }
+
     @Test
     fun descriptions() {
         val a = "<DIDL-Lite a=\"1\"><item>one two</item></DIDL-Lite>"

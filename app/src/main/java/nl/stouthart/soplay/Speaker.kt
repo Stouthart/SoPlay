@@ -12,6 +12,10 @@ import kotlin.math.roundToInt
  */
 const val SEARCH_TARGET = "urn:stouthart-nl:device:SoLite:1"
 
+/** The device's own name, as its owner set it; its model where none is set. */
+fun deviceName(context: Context): String =
+    Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+
 /** A speaker's kind of id, the same on every start: drawn once, then kept. */
 fun speakerId(context: Context): String {
     val prefs = context.getSharedPreferences("speaker", Context.MODE_PRIVATE)
@@ -22,6 +26,7 @@ fun speakerId(context: Context): String {
 }
 
 private const val NAME_AGE_MS = 5_000L
+private const val PAGE = 100 // Tracks in one Browse of the queue at most, as a speaker gives
 
 /**
  * The speaker a controller sees: the commands a Sonos speaker takes for playing an address or its queue, its
@@ -32,9 +37,7 @@ class Speaker(private val context: Context, private val id: String, private val 
     private val stream = AudioManager.STREAM_MUSIC
 
     /** The device's own name, as its owner set it. */
-    val name: String by lazy {
-        Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
-    }
+    val name: String by lazy { deviceName(context) }
 
     /** Where this device describes itself, at the address the asker reached it on. */
     private fun location(local: String) = "http://$local:$PORT$DESCRIPTION"
@@ -263,11 +266,16 @@ class Speaker(private val context: Context, private val id: String, private val 
         )
     }
 
-    /** The queue, read in pages, as a speaker lists its own. */
+    /**
+     * The queue, read in pages, as a speaker lists its own: [PAGE] tracks at most, as a speaker gives, whatever was
+     * asked (0 is all), so no one asking makes the whole of a large queue at once, and fewer where long descriptions
+     * would make the answer too large (Queue.page); TotalMatches tells the rest.
+     */
     private fun directory(call: Call): Reply {
         if (call.action != "Browse") return Reply.error(401)
         if (call.arg("ObjectID") != "Q:0" || call.arg("BrowseFlag") != "BrowseDirectChildren") return Reply.error(701)
-        val page = player.page(call.arg("StartingIndex")?.toIntOrNull() ?: 0, call.arg("RequestedCount")?.toIntOrNull() ?: 0)
+        val asked = call.arg("RequestedCount")?.toIntOrNull() ?: 0
+        val page = player.page(call.arg("StartingIndex")?.toIntOrNull() ?: 0, if (asked in 1..PAGE) asked else PAGE)
         return Reply.ok(
             "Result" to page.didl,
             "NumberReturned" to page.returned.toString(),

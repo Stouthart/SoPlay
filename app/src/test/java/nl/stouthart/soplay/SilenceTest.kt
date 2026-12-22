@@ -28,8 +28,8 @@ class SilenceTest {
 
     @Test
     fun theChoicesRunFrom125To1000AndHoldTheDefault() {
-        assertEquals(listOf(125, 250, 500, 1000), ResyncDelay.CHOICES.toList())
-        assertTrue(250 in ResyncDelay.CHOICES)
+        assertEquals(listOf(125, 250, 500, 1000), ResyncDelay.choices.toList())
+        assertTrue(250 in ResyncDelay.choices)
     }
 
     @Test

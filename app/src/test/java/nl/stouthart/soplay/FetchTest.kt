@@ -86,6 +86,78 @@ class FetchTest {
         assertTrue(streamReaches { "http://127.0.0.1:$it/live" })
     }
 
+    /** A music service's track asks SoDeck for its quality, and only SoDeck: not the server SoDeck sends it on to. */
+    @Test(timeout = 10_000)
+    fun aServiceTrackAsksSoDeckForItsQuality() {
+        val asked = Collections.synchronizedList(ArrayList<List<String>>())
+        server { it, request ->
+            asked += request
+            it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n".toByteArray() + ByteArray(64))
+        }.use { stream ->
+            server { it, request ->
+                asked += request
+                it.getOutputStream().write(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${stream.localPort}/a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
+                )
+            }.use { deck ->
+                val source = HttpSource("http://127.0.0.1:${deck.localPort}/file?u=x-sonos-http%3Atrack%253a1%253a5.mp3&s=ab", 512, "27")
+                try {
+                    assertTrue(source.read(ByteArray(16), 0, 16) > 0)
+                } finally {
+                    source.close()
+                }
+            }
+        }
+        assertEquals(2, asked.size)
+        assertTrue(asked[0].contains("X-Deck-Quality: 27"))
+        assertTrue(asked[1].none { it.startsWith("X-Deck-Quality", ignoreCase = true) })
+    }
+
+    /**
+     * A seek in a music service's track asks SoDeck again, from the place, in the same quality: another quality would be
+     * another file, and the place in it another place. The server SoDeck sends it on to gets the place alone.
+     */
+    @Test(timeout = 10_000)
+    fun aSeekInAServiceTrackAsksSoDeckForTheSameQuality() {
+        val file = ByteArray(100_000) { (it % 251).toByte() }
+        val toDeck = Collections.synchronizedList(ArrayList<List<String>>())
+        val toStream = Collections.synchronizedList(ArrayList<List<String>>())
+        server { it, request ->
+            toStream += request
+            val from = request.firstOrNull { line -> line.startsWith("Range: bytes=") }
+                ?.removePrefix("Range: bytes=")?.removeSuffix("-")?.toInt() ?: 0
+            val head = if (from == 0) "HTTP/1.1 200 OK\r\n" else
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $from-${file.size - 1}/${file.size}\r\n"
+            val out = it.getOutputStream()
+            out.write("${head}Content-Length: ${file.size - from}\r\nConnection: close\r\n\r\n".toByteArray())
+            out.write(file, from, file.size - from) // Blocks while the ring is full, until the seek lets go of it
+        }.use { stream ->
+            server { it, request ->
+                toDeck += request
+                it.getOutputStream().write(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${stream.localPort}/a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
+                )
+            }.use { deck ->
+                val source = HttpSource("http://127.0.0.1:${deck.localPort}/file?u=x-sonos-http%3Atrack%253a1%253a5.flac&s=ab", 512, "27")
+                try {
+                    val buffer = ByteArray(16)
+                    assertTrue(source.read(buffer, 0, 16) > 0)
+                    source.seekToPosition(50_000) // Past what the ring holds: fetched anew
+                    assertTrue(source.read(buffer, 0, 16) > 0)
+                    assertEquals(file[50_000], buffer[0])
+                } finally {
+                    source.close()
+                }
+            }
+        }
+        assertEquals(2, toDeck.size)
+        assertTrue(toDeck[0].contains("X-Deck-Quality: 27") && toDeck[0].none { it.startsWith("Range:") })
+        assertTrue(toDeck[1].contains("X-Deck-Quality: 27") && toDeck[1].contains("Range: bytes=50000-"))
+        assertTrue(toStream[1].contains("Range: bytes=50000-"))
+        assertTrue(toStream.flatten().none { it.startsWith("X-Deck-Quality", ignoreCase = true) })
+        assertTrue(toDeck.flatten().any { it == "User-Agent: SoPlay/${BuildConfig.VERSION_NAME}" })
+    }
+
     @Test(timeout = 10_000)
     fun aCoverMovedToHttpsIsFollowed() {
         val reached = CountDownLatch(1)

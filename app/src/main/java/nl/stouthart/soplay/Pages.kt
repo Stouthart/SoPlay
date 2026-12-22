@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Paint
 import android.media.AudioManager
-import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -61,10 +60,13 @@ private fun line(artist: String, ms: Long, format: String) =
 /** The line of a library track. */
 internal fun detail(t: Track) = line(t.artist, t.durationMs, quality(t.mime, t.rate, t.bits, (t.bitrate + 500) / 1000))
 
-/** The line of a track as the queue holds one, from its description. */
-internal fun detail(meta: String) = line(
-    didl(meta, "dc:creator").orEmpty(), didlDuration(meta), quality(didlMime(meta), didlRate(meta), didlBits(meta), didlKbps(meta)),
-)
+/** The line of a queued track; a service's stream format isn't known until it plays. */
+internal fun detail(item: Item): String {
+    val meta = item.meta
+    val format = if (streamUrl(item.uri)?.let(::deckService) == true) "" else
+        quality(didlMime(meta), didlRate(meta), didlBits(meta), didlKbps(meta))
+    return line(didl(meta, "dc:creator").orEmpty(), didlDuration(meta), format)
+}
 
 /** The artist and the album a description names, as "Artist · Album"; "" where it names neither. */
 fun by(meta: String) = listOfNotNull(didl(meta, "dc:creator"), didl(meta, "upnp:album")).joinToString(" · ")
@@ -77,7 +79,7 @@ fun Player.by() = by(meta)
 /** A button that can be tapped, or one that is dimmed and can't: as Next at the queue's end. */
 fun View.able(on: Boolean) {
     isEnabled = on
-    alpha = if (on) 1f else 0.38f
+    alpha = if (on) 1f else 0.5f
 }
 
 /**
@@ -761,7 +763,7 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         next.setOnClickListener { a.step(1) }
         if (step > 0) {
             quick(skipBack, R.id.skip_back_s, R.plurals.seconds_back, -step)
-            quick(skipOn, R.id.skip_on_s, R.plurals.seconds_on, step)
+            quick(skipOn, R.id.skip_on_s, R.plurals.seconds_forward, step)
         }
         // In their turn, as every command: each reads how it stands and sets what follows from that.
         shuffle.setOnClickListener { p.soon { p.mode = playMode(!p.shuffle, p.repeat) } }
@@ -796,7 +798,7 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
         })
     }
 
-    /** The media volume changed: the output's line says its new percent. */
+    /** The media volume changed, or the device the music plays to: the output's line says it anew. */
     fun volume() = output(a.player)
 
     /** One of Quick skip's buttons: [seconds] on from where the track is, or back when negative. */
@@ -953,7 +955,7 @@ class QueuedPage(a: MainActivity) : Page(a, R.layout.page_list, "queue") {
             }
         }
         val title = didl(item.meta, "dc:title") ?: item.uri
-        row.text(title, detail(item.meta), playing = i + 1 == at)
+        row.text(title, detail(item), playing = i + 1 == at)
         row.remove.shown = true
         row.remove.contentDescription = a.getString(R.string.remove_from_queue, title)
         row.remove.setOnClickListener { remove(i + 1) }
@@ -1022,8 +1024,7 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
     init {
         closing(a.getString(R.string.settings), fromLibrary = true)
         scrolls(find(R.id.scroll))
-        find<TextView>(R.id.name).text =
-            Settings.Global.getString(a.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+        find<TextView>(R.id.name).text = deviceName(a)
         find<TextView>(R.id.copyright).text = a.getString(R.string.copyright, BuildConfig.VERSION_NAME)
         find<View>(R.id.choose).setOnClickListener { a.chooseFolder() }
         rescan.setOnClickListener { a.app.rescan() }
@@ -1031,10 +1032,14 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
         // asks again for a room that is on without it.
         room.getChildAt(0).setOnClickListener { if (room.chosen != 0) a.room(false) }
         room.getChildAt(1).setOnClickListener { if (room.chosen != 1 || !a.app.networkAllowed) a.roomOn() }
-        readAhead()
-        resyncDelay()
+        // How much of a track on the network is fetched ahead of what plays: a new choice counts from the next track on.
+        numbers(R.id.read_ahead, ReadAhead) { if (it < 1024) a.getString(R.string.kb, it) else a.getString(R.string.mb, it / 1024) }
+        // How much silence the output plays before the sound at each start of its stream (Resync delay): from the next
+        // start on.
+        numbers(R.id.resync_delay, ResyncDelay) { a.getString(R.string.ms, it) }
         mediaControls()
-        quickSkip()
+        // Off, or how far Now Playing's two skip buttons go: from its next opening on.
+        numbers(R.id.quick_skip, QuickSkip) { if (it == 0) a.getString(R.string.off) else a.getString(R.string.seconds, it) }
         appearance()
     }
 
@@ -1078,35 +1083,19 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
         state.shown = true
     }
 
-    /** How much of a track on the network is fetched ahead of what plays: a new choice counts from the next track on. */
-    private fun readAhead() {
-        val row: Choices = find(R.id.read_ahead)
-        for ((i, kb) in ReadAhead.CHOICES.withIndex()) {
+    /** The row [id] of [setting]'s choices, each named by [name]: one chosen is kept at once. */
+    private fun numbers(id: Int, setting: Numbers, name: (Int) -> String) {
+        val row: Choices = find(id)
+        for ((i, n) in setting.choices.withIndex()) {
             val v = row.getChildAt(i) as TextView
-            v.text = if (kb < 1024) a.getString(R.string.kb, kb) else a.getString(R.string.mb, kb / 1024)
+            v.text = name(n)
             v.setOnClickListener {
                 if (i == row.chosen) return@setOnClickListener
-                ReadAhead.set(a, kb)
+                setting.set(a, n)
                 row.choose(i, slide = true)
             }
         }
-        row.choose(ReadAhead.CHOICES.indexOf(ReadAhead.get(a)))
-        fit(row)
-    }
-
-    /** How much silence the output plays before the sound at each start of its stream (Resync delay): from the next start on. */
-    private fun resyncDelay() {
-        val row: Choices = find(R.id.resync_delay)
-        for ((i, ms) in ResyncDelay.CHOICES.withIndex()) {
-            val v = row.getChildAt(i) as TextView
-            v.text = a.getString(R.string.ms, ms)
-            v.setOnClickListener {
-                if (i == row.chosen) return@setOnClickListener
-                ResyncDelay.set(a, ms)
-                row.choose(i, slide = true)
-            }
-        }
-        row.choose(ResyncDelay.CHOICES.indexOf(ResyncDelay.get(a)))
+        row.choose(setting.choices.indexOf(setting.get(a)))
         fit(row)
     }
 
@@ -1120,22 +1109,6 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             a.app.service?.update()
         }
         row.choose(if (MediaControls.get(a)) 1 else 0)
-        fit(row)
-    }
-
-    /** Off, or how far Now Playing's two skip buttons go: from its next opening on. */
-    private fun quickSkip() {
-        val row: Choices = find(R.id.quick_skip)
-        for ((i, s) in QuickSkip.CHOICES.withIndex()) {
-            val v = row.getChildAt(i) as TextView
-            v.text = if (s == 0) a.getString(R.string.off) else a.getString(R.string.seconds, s)
-            v.setOnClickListener {
-                if (i == row.chosen) return@setOnClickListener
-                QuickSkip.set(a, s)
-                row.choose(i, slide = true)
-            }
-        }
-        row.choose(QuickSkip.CHOICES.indexOf(QuickSkip.get(a)))
         fit(row)
     }
 

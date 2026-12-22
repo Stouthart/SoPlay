@@ -16,6 +16,24 @@ class SoapTest {
     private val avt = "urn:schemas-upnp-org:service:AVTransport:1"
 
     @Test
+    fun outsideIsAnotherDeviceOfTheNetwork() {
+        fun at(a: String) = InetAddress.getByName(a)
+        val own = at("192.168.8.103")
+        val other = at("192.168.8.104")
+        fun accepted(from: InetAddress, to: InetAddress) = outside(from, to) { it == other }
+        assertTrue(accepted(at("192.168.8.2"), own)) // The router, or a controller
+        assertTrue(accepted(at("10.0.0.7"), at("10.0.0.5")))
+        assertTrue(accepted(at("172.16.4.1"), at("172.16.4.2")))
+        assertTrue(accepted(at("fe80::1"), at("fe80::2"))) // Link-local, as IPv6's
+        assertFalse(accepted(own, own))
+        assertFalse(accepted(other, own)) // The device has more than one address.
+        assertFalse(accepted(at("127.0.0.1"), at("127.0.0.1")))
+        assertFalse(accepted(at("::1"), at("::1")))
+        assertFalse(accepted(at("8.8.8.8"), own)) // Not a private address
+        assertFalse(accepted(at("100.64.0.1"), own)) // A carrier's shared addresses aren't private either
+    }
+
+    @Test
     fun clocks() {
         assertEquals("0:01:23", clock(83_999))
         assertEquals("1:15:00", clock(4_500_000))
@@ -35,6 +53,16 @@ class SoapTest {
         assertEquals("http://host/live.aac", streamUrl("aac://host/live.aac"))
         assertNull(streamUrl("x-file-cifs://nas/share/a.flac"))
         assertNull(streamUrl(""))
+    }
+
+    @Test
+    fun deckServiceTracks() {
+        assertTrue(deckService("https://192.168.8.2:8788/file?u=x-sonos-http%3Atrack%253a1%253a5.mp3%3Fsid%3D31&s=ab"))
+        assertTrue(deckService("http://deck/file?s=ab&u=x-sonos-http%3atrack%253a1%253a5.mp3"))
+        assertFalse(deckService("https://192.168.8.2:8788/file?u=x-file-cifs%3A%2F%2Fnas%2Fmusic%2Fa.flac&s=ab")) // a library file
+        assertFalse(deckService("https://192.168.8.2:8788/art?u=x-sonos-http%3Atrack%253a1&s=ab"))
+        assertFalse(deckService("http://nas:9790/file?x=1#&u=x-sonos-http%3A"))
+        assertFalse(deckService("http://nas:9790/a.flac#/file?u=x-sonos-http%3A"))
     }
 
     @Test

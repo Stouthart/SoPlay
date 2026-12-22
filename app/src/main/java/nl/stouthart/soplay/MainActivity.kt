@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -78,6 +80,18 @@ class MainActivity : Activity() {
             if (i.getIntExtra(STREAM_EXTRA, -1) == AudioManager.STREAM_MUSIC) (stack.last() as? NowPage)?.volume()
         }
     }
+
+    // A device came or went, as a USB DAC plugged in: Now Playing's line names where the music plays now, with its
+    // volume there. Half a second later: Android moves the music over first.
+    private val rerouted = Runnable { (stack.last() as? NowPage)?.volume() }
+    private val devices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = later()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = later()
+        private fun later() {
+            main.removeCallbacks(rerouted)
+            main.postDelayed(rerouted, 500)
+        }
+    }
     private val ticker = object : Runnable {
         override fun run() {
             tick()
@@ -138,6 +152,7 @@ class MainActivity : Activity() {
         }
         main.post(ticker)
         registerReceiver(volumeChanged, IntentFilter(VOLUME_CHANGED).apply { addAction(MUTE_CHANGED) }, RECEIVER_NOT_EXPORTED)
+        getSystemService(AudioManager::class.java).registerAudioDeviceCallback(devices, main)
     }
 
     // In front again: the output's rate may be another by now, set in another app.
@@ -150,6 +165,8 @@ class MainActivity : Activity() {
         if (app.listener === refresh) app.listener = null
         main.removeCallbacks(ticker)
         unregisterReceiver(volumeChanged)
+        getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(devices)
+        main.removeCallbacks(rerouted)
         super.onStop()
     }
 
@@ -329,11 +346,16 @@ class MainActivity : Activity() {
         stack.last().tick()
     }
 
-    /** The Wi-Fi's own IPv4 address, or none: not one of mobile data, where the room doesn't answer. */
+    /**
+     * The Wi-Fi's own IPv4 address, or none: not one of mobile data or a VPN, where the room doesn't answer. The
+     * network in use first; with a VPN on, that is the VPN's, and the Wi-Fi under it comes next.
+     */
+    @Suppress("DEPRECATION") // All networks as they are now, as shut() reads them
     fun address(): String? {
         val c = getSystemService(ConnectivityManager::class.java)
-        return c.getLinkProperties(c.activeNetwork)?.linkAddresses?.map { it.address }
-            ?.firstOrNull { it is Inet4Address && it.isSiteLocalAddress && !c.mobile(it) }?.hostAddress
+        return (listOf(c.activeNetwork) + c.allNetworks).asSequence().mapNotNull { c.getLinkProperties(it) }
+            .flatMap { it.linkAddresses }.map { it.address }
+            .firstOrNull { it is Inet4Address && it.isSiteLocalAddress && !c.shut(it) }?.hostAddress
     }
 
     /** Asks for the device's music. */
@@ -355,17 +377,28 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) {
-        val given = results.firstOrNull() == PERMISSION_GRANTED
+        val answer = results.firstOrNull() ?: return show() // An interrupted request isn't a refusal
+        val given = answer == PERMISSION_GRANTED
         when (code) {
             ASK_MUSIC -> when {
                 given -> app.read()
                 // Refused for good, and Android no longer asks: its own page for the app has the switch.
-                !shouldShowRequestPermissionRationale(READ_MEDIA_AUDIO) ->
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                !shouldShowRequestPermissionRationale(READ_MEDIA_AUDIO) -> appPage()
             }
-            ASK_NETWORK -> if (given) room(true) else refused = true
+            ASK_NETWORK -> if (given) room(true) else networkRefused()
         }
         show()
+    }
+
+    /** Android's own page for the app, where a permission refused for good has its switch. */
+    private fun appPage() =
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+
+    /** The local network refused: Settings says so, and where it was refused for good, Android's page for the app opens. */
+    @SuppressLint("InlinedApi") // Asked on Android 17 or later alone (askNetwork)
+    private fun networkRefused() {
+        refused = true
+        if (!shouldShowRequestPermissionRationale(ACCESS_LOCAL_NETWORK)) appPage()
     }
 
     /** Android's folder picker, for the Music folder; its answer comes to onActivityResult. */

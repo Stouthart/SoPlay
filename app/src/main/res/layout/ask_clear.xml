@@ -63,7 +63,7 @@
             style="@style/Pill"
             android:layout_marginStart="8dp"
             android:background="@drawable/button"
-            android:text="@string/clear_all"
+            android:text="@string/clear"
             android:textColor="@color/on_accent" />
     </LinearLayout>
 </LinearLayout>

@@ -92,6 +92,7 @@ private const val TILE_SIDE = 384 // An album's cover, on a tile: sharp at its w
 private const val ROW_SIDE = 144 // A track's cover in a row of a list: sharp at a row's 48dp, and a long list stays light
 private const val LIST_BYTES = 48 shl 20 // What the lists' covers may take together
 private const val REMOTE_RETRY_MS = 30_000L
+private const val WAITING = 48 // Covers asked for and not yet read, at most: more than a tablet's screen of tiles
 
 /**
  * The covers the lists show, one for an album and one for a track, a library track's own or the one a track a
@@ -109,12 +110,13 @@ class Covers(private val context: Context) {
     private val remoteMisses = LruCache<String, Long>(128) // A remote failure holds only until its retry time
     private val old = HashSet<Any>() // Those kept from before the library was read again: to be read once more
     /** A cover being read: the views it is for, each once, from whose [tracks], and the [work] that reads it. */
-    private class Reading(var tracks: () -> List<Long>) {
+    private class Reading(var tracks: () -> List<Long>, val refresh: Boolean) {
         val views = HashSet<ImageView>()
         lateinit var work: Runnable
     }
 
-    private val waiting = HashMap<Any, Reading>() // The covers being read, or waiting to be
+    // The covers being read, or waiting to be: the one asked for longest ago first
+    private val waiting = LinkedHashMap<Any, Reading>(16, 0.75f, true)
     private val localReaders = readers("covers")
     private val remoteReaders = readers("remote covers")
 
@@ -161,10 +163,26 @@ class Covers(private val context: Context) {
         val again = old.remove(key)
         val missing = if (key is String) (remoteMisses.get(key) ?: 0L) > SystemClock.elapsedRealtime() else key in none
         if (!again && (have != null || missing)) return
-        val reading = Reading(tracks)
+        val reading = Reading(tracks, refresh = have != null)
         reading.views.add(view)
         waiting[key] = reading
         read(key, side, reading)
+        if (waiting.size > WAITING) drop()
+    }
+
+    /**
+     * Lets go of the covers asked for longest ago that wait still, down to [WAITING]: rows a long fast scroll passed
+     * long since. One being read is left to come. A row that shows again asks for its cover anew.
+     */
+    private fun drop() {
+        val each = waiting.entries.iterator()
+        while (waiting.size > WAITING && each.hasNext()) {
+            val (key, reading) = each.next()
+            if (readerFor(key).remove(reading.work)) {
+                if (reading.refresh) old.add(key) // The cached cover is still from before the rescan.
+                each.remove()
+            }
+        }
     }
 
     /** Reads [reading]'s cover, and once more where the library was read again meanwhile. */

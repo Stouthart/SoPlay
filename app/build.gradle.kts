@@ -23,7 +23,8 @@ val native = tasks.register<Exec>("native") {
     doFirst { lib.get().asFile.parentFile.mkdirs() }
     commandLine(
         clang.path, "--target=aarch64-linux-android34", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra",
-        "-Wno-unused-parameter", "-Wl,-s", "-o", lib.get().asFile.path, source.asFile.path, "-llog",
+        "-Wno-unused-parameter", "-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", // as the NDK's own builds are
+        "-Wl,-s", "-o", lib.get().asFile.path, source.asFile.path, "-llog",
     )
 }
 tasks.named("preBuild") { dependsOn(native) }
@@ -36,8 +37,8 @@ android {
         applicationId = "nl.stouthart.soplay"
         minSdk = 34 // Android 14
         targetSdk = 37
-        versionCode = 11
-        versionName = "3.1"
+        versionCode = 12
+        versionName = "3.2"
     }
 
     sourceSets {

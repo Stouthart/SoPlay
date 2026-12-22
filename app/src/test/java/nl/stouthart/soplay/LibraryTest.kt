@@ -40,10 +40,17 @@ class LibraryTest {
     fun aTrackReadsTheSameInTheQueue() {
         val t = Track(1, "T", "Miles", "Kind", 3, "", "Jazz", 225_000, 0, 3, 1959, "audio/mpeg", 44100, 0, 320_000)
         assertEquals("Miles · 3:45 · MP3 320 kb/s 44.1 kHz", detail(t))
-        assertEquals(detail(t), detail(describe(t)))
+        assertEquals(detail(t), detail(Item(trackUri(1), describe(t))))
         val lossless = t.copy(mime = "audio/flac", rate = 96000, bits = 24, bitrate = 2_304_000)
-        assertEquals("Miles · 3:45 · FLAC 96 kHz 24-bit", detail(describe(lossless)))
-        assertEquals("", detail(""))
+        assertEquals("Miles · 3:45 · FLAC 96 kHz 24-bit", detail(Item(trackUri(1), describe(lossless))))
+        assertEquals("", detail(Item("", "")))
+    }
+
+    @Test
+    fun aServiceTrackShowsNoFormatInTheQueue() {
+        val url = "http://deck/file?u=x-sonos-http%3Atrack%253a1%253a5.mp3&s=ab"
+        val meta = """<dc:creator>Miles</dc:creator><res protocolInfo="http-get:*:audio/mpeg:*" duration="0:03:45"></res>"""
+        assertEquals("Miles · 3:45", detail(Item(url, meta)))
     }
 
     @Test

@@ -664,7 +664,10 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     val shuffle get() = synchronized(lock) { queue.shuffle }
     val repeat get() = synchronized(lock) { queue.repeat }
 
-    /** A page of the queue: places [from]+1 on, [count] of them (all for 0). */
+    /**
+     * A page of the queue: places [from]+1 on, [count] of them (all for 0), or fewer where long descriptions would
+     * make the answer too large (Queue.page).
+     */
     fun page(from: Int, count: Int): QueuePage = synchronized(lock) {
         val (text, n) = queue.page(from, count)
         QueuePage(text, n, queue.size, queue.version)
@@ -891,6 +894,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private val passed by lazy { ByteArray(4096) } // Where another track's bytes go
         private var direct = ByteBuffer.allocateDirect(1 shl 16).order(ByteOrder.nativeOrder())
         private var packed = ByteBuffer.allocateDirect(1 shl 16)
+        private val packer = Packer()
+        private val zeros by lazy { ByteBuffer.allocateDirect(1 shl 16) } // Silence: direct buffers start as zeros, and stay
         private val info = MediaCodec.BufferInfo()
 
         private val consumer = object : MediaParser.OutputConsumer {
@@ -1001,8 +1006,12 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private fun one(): Boolean {
             release()
             // A library file where it is; one on the network with the read-ahead as set now: a new choice counts from
-            // this track on.
-            val s = if (localTrack(url)) FileSource(context, url) else HttpSource(url, ReadAhead.get(context) * 1024)
+            // this track on. A music service's track from SoDeck in the quality the output takes now (serviceQuality),
+            // and at 27, up to twice 7's bytes a second, with twice the read-ahead: as many seconds of it.
+            val s = if (localTrack(url)) FileSource(context, url) else {
+                val quality = if (deckService(url)) serviceQuality(audio) else null
+                HttpSource(url, ReadAhead.get(context) * 1024 * (if (quality == "27") 2 else 1), quality)
+            }
             source = s
             if (quit) return false
             val p = MediaParser.create(consumer)
@@ -1309,7 +1318,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             }
             if (encoding == AudioFormat.ENCODING_PCM_FLOAT || encoding == AudioFormat.ENCODING_PCM_32BIT) {
                 if (packed.capacity() < size) packed = ByteBuffer.allocateDirect(size)
-                size = pack(data, offset, size, encoding, packed)
+                size = packer.pack(data, offset, size, encoding, packed)
                 data = packed
                 offset = 0
             }
@@ -1419,10 +1428,10 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             val total = silenceBytes(outRate, outChannels, outBits, ms)
             if (total == 0) return
             val frame = outChannels * (outBits / 8)
-            val zeros = ByteBuffer.allocateDirect(minOf(total, 1 shl 16) / frame * frame) // Direct buffers start as zeros
+            val most = zeros.capacity() / frame * frame // Whole frames
             var left = total
             while (left > 0 && !quit && seekTo < 0 && out != null) {
-                val n = minOf(left, zeros.capacity())
+                val n = minOf(left, most)
                 write(zeros, 0, n)
                 left -= n
             }
@@ -1511,20 +1520,40 @@ private fun frameBytes(channels: Int, encoding: Int) = channels * when (encoding
     else -> 4
 }
 
-/** Float or 32-bit samples from [data] as packed 24-bit in [to]; the bytes it made. */
-private fun pack(data: ByteBuffer, offset: Int, size: Int, encoding: Int, to: ByteBuffer): Int {
-    val from = data.duplicate().order(ByteOrder.nativeOrder())
-    from.limit(offset + size).position(offset)
-    to.clear()
-    while (from.remaining() >= 4) {
-        val v = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
-            Math.round(from.float * 8388608f).coerceIn(-8388608, 8388607)
+/**
+ * Float or 32-bit samples as packed 24-bit, a decoder's block at a time: read in bulk, made in an array and put in
+ * bulk, not a sample at a time. Its arrays are kept for the next block, as a track's blocks are alike in size.
+ */
+internal class Packer {
+    private var floats = FloatArray(0)
+    private var ints = IntArray(0)
+    private var bytes = ByteArray(0)
+
+    /** The samples in [size] bytes from [offset] of [data], in [encoding], as packed 24-bit in [to]; the bytes it made. */
+    fun pack(data: ByteBuffer, offset: Int, size: Int, encoding: Int, to: ByteBuffer): Int {
+        val from = data.duplicate().order(ByteOrder.nativeOrder())
+        from.limit(offset + size).position(offset)
+        val n = size / 4
+        if (bytes.size < 3 * n) bytes = ByteArray(3 * n)
+        if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+            if (floats.size < n) floats = FloatArray(n)
+            from.asFloatBuffer().get(floats, 0, n)
+            for (i in 0 until n) put(i, Math.round(floats[i] * 8388608f).coerceIn(-8388608, 8388607))
         } else {
-            from.int shr 8
+            if (ints.size < n) ints = IntArray(n)
+            from.asIntBuffer().get(ints, 0, n)
+            for (i in 0 until n) put(i, ints[i] shr 8)
         }
-        to.put(v.toByte()).put((v shr 8).toByte()).put((v shr 16).toByte())
+        to.clear()
+        to.put(bytes, 0, 3 * n)
+        return 3 * n
     }
-    return to.position()
+
+    private fun put(i: Int, v: Int) {
+        bytes[3 * i] = v.toByte()
+        bytes[3 * i + 1] = (v shr 8).toByte()
+        bytes[3 * i + 2] = (v shr 16).toByte()
+    }
 }
 
 /** The depth a FLAC stream says it has, from the stream description the parser hands on with the format. */
@@ -1564,44 +1593,30 @@ internal fun placeLeft(ms: Long, lengthMs: Long): Long? = when {
     else -> ms
 }
 
+/** A setting of the player's that is one of a few [choices], kept as [key]; [default] until one is chosen. */
+open class Numbers(private val key: String, val choices: IntArray, private val default: Int) {
+    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
+
+    fun get(c: Context) = prefs(c).getInt(key, default).takeIf { it in choices } ?: default
+
+    fun set(c: Context, n: Int) = prefs(c).edit().putInt(key, n).apply()
+}
+
 /** The Quick skip setting: how far Now Playing's two skip buttons go, in seconds; 0, as at first, for no buttons. */
-object QuickSkip {
-    val CHOICES = intArrayOf(0, 5, 10, 15, 30)
+object QuickSkip : Numbers("quick_skip_s", intArrayOf(0, 5, 10, 15, 30), 0)
 
-    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
-
-    fun get(c: Context) = prefs(c).getInt("quick_skip_s", 0).takeIf { it in CHOICES } ?: 0
-
-    fun set(c: Context, s: Int) = prefs(c).edit().putInt("quick_skip_s", s).apply()
-}
-
-/** The Read-ahead buffer setting: how much of a track is fetched ahead of what plays, in KB. */
-object ReadAhead {
-    val CHOICES = intArrayOf(512, 1024, 2048, 4096)
-    private const val DEFAULT = 1024 // About three seconds of a 96 kHz 24-bit FLAC, nine of a 44.1 kHz 16-bit one
-
-    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
-
-    fun get(c: Context) = prefs(c).getInt("read_ahead_kb", DEFAULT).takeIf { it in CHOICES } ?: DEFAULT
-
-    fun set(c: Context, kb: Int) = prefs(c).edit().putInt("read_ahead_kb", kb).apply()
-}
+/**
+ * The Read-ahead buffer setting: how much of a track is fetched ahead of what plays, in KB. At first 1024: about three
+ * seconds of a 96 kHz 24-bit FLAC, nine of a 44.1 kHz 16-bit one.
+ */
+object ReadAhead : Numbers("read_ahead_kb", intArrayOf(512, 1024, 2048, 4096), 1024)
 
 /**
  * The Resync delay setting: how much digital silence the output plays ahead of the sound each time its stream starts
  * anew (a first track, a resume, a seek), in ms. Headphones and DACs need a moment to lock onto a new stream, and what
  * comes in that moment can crackle or be lost; with the silence in front, they lock unheard.
  */
-object ResyncDelay {
-    val CHOICES = intArrayOf(125, 250, 500, 1000)
-    private const val DEFAULT = 250
-
-    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
-
-    fun get(c: Context) = prefs(c).getInt("silence_ms", DEFAULT).takeIf { it in CHOICES } ?: DEFAULT
-
-    fun set(c: Context, ms: Int) = prefs(c).edit().putInt("silence_ms", ms).apply()
-}
+object ResyncDelay : Numbers("silence_ms", intArrayOf(125, 250, 500, 1000), 250)
 
 /** The bytes of [ms] of silence for an output of [rate] Hz, [channels] and [bits] (16 or packed 24): whole frames. */
 internal fun silenceBytes(rate: Int, channels: Int, bits: Int, ms: Int): Int {
@@ -1618,10 +1633,14 @@ internal fun widen(from: ByteBuffer, offset: Int, length: Int, to: ByteBuffer) {
     }
 }
 
+/** The name SoPlay's requests go out under. */
+internal const val AGENT = "SoPlay/${BuildConfig.VERSION_NAME}"
+
 /**
  * The answer at [address], its redirects followed here, five at most: to https, or from http to http, never from https
  * down to http. Android's own following stops at one from http to https, as a station that has moved gives on its old
- * address. [ready] sets up each request before it goes out.
+ * address. Each request names SoPlay, as some stations and CDNs turn away Java's own name; [ready] sets it up further
+ * before it goes out.
  */
 internal inline fun fetched(address: String, ready: (HttpURLConnection) -> Unit): HttpURLConnection {
     var url = URL(address)
@@ -1629,6 +1648,7 @@ internal inline fun fetched(address: String, ready: (HttpURLConnection) -> Unit)
     while (true) {
         val c = url.openConnection() as HttpURLConnection
         c.instanceFollowRedirects = false
+        c.setRequestProperty("User-Agent", AGENT)
         ready(c)
         val code = c.responseCode
         val to = if (code in 301..308 && code !in 304..306 && hops++ < 5) c.getHeaderField("Location") else null
@@ -1757,9 +1777,10 @@ internal class FileSource(context: Context, uri: String) : Source {
  * The file over HTTP, as the parser reads it, fetched ahead of it: a thread of its own keeps up to [capacity] bytes
  * waiting, so a pause in the network isn't heard until those have played. A seek to a place that is waiting already
  * costs nothing; one elsewhere asks the server for the file from there, as a range. A fetch the network drops is
- * tried once more from where it was.
+ * tried once more from where it was. [quality] is asked of SoDeck at each fetch, where given (X-Deck-Quality): the same
+ * for all of the track's, as another would be another file.
  */
-internal class HttpSource(private val url: String, capacity: Int) : Source {
+internal class HttpSource(private val url: String, capacity: Int, private val quality: String? = null) : Source {
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Java's Object, for wait and notifyAll: Any has neither.
     private val lock = Object()
     private val ring = ByteArray(capacity)
@@ -1802,6 +1823,7 @@ internal class HttpSource(private val url: String, capacity: Int) : Source {
             while (true) {
                 try {
                     if (stream == null) {
+                        var hop = 0
                         val c = fetched(url) { c ->
                             own = c
                             synchronized(lock) {
@@ -1812,6 +1834,7 @@ internal class HttpSource(private val url: String, capacity: Int) : Source {
                             c.readTimeout = 15_000
                             c.setRequestProperty("Accept-Encoding", "identity") // As it is: a packed reply's length isn't the file's
                             if (place > 0) c.setRequestProperty("Range", "bytes=$place-")
+                            if (hop++ == 0) quality?.let { c.setRequestProperty("X-Deck-Quality", it) } // SoDeck's alone
                         }
                         val code = c.responseCode
                         val length = c.contentLengthLong

@@ -1,8 +1,22 @@
-<!-- 3.1 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.2 - December 2026
+
+- **Qobuz in the quality the output takes:** a Qobuz track SoDeck plays to the room comes in up to 24-bit 192 kHz where the music goes to a USB DAC that takes 24-bit 176.4 or 192 kHz as it is, else in up to 24-bit 96 kHz, the most Bluetooth's LDAC takes. A DAC plugged in counts from the next track. The queue shows no format for such a track; Now Playing shows the one that came. Needs SoDeck 5.2.
+- **Twice the read-ahead for such a track at up to 24-bit 192 kHz,** as it takes up to twice the bytes a second.
+- **Now Playing follows the output:** where the music moves to another device as it plays, as a DAC plugged in, its line names that device within half a second.
+- **Only other devices reach the room:** a command over mobile data or a VPN is refused, and so is one from an app on the device itself, by any of the device's addresses. Settings shows the address on the Wi-Fi or the cable, never a VPN's.
+- **A controller reads the queue 100 tracks at a time,** as from a speaker, fewer where long descriptions would make an answer of over 6 MB. A track's description that holds another track is left out of it.
+- **Fetches carry SoPlay's name and version,** for the tracks, radio streams and covers a controller hands it.
+- **Permissions:** on Android 17, once the local network is refused for good, **On** opens Android's page for SoPlay, where the switch is. A question Android breaks off counts as no answer rather than a refusal, for the music too.
+- **Lighter on the device:** 24-bit samples are packed in bulk, silence and the public player reuse their buffers, and at most 48 covers wait to be read, the oldest dropped first. After the library is read again, a cover dropped from that wait is still read anew when it shows.
+- **Small things:** a pill's text stays on one line, the question before clearing the queue has **Clear**, and a missing permission reads `SoPlay needs Music and audio`.
+
+Upgrading from 3.1: nothing to do.
 
 ## 3.1 - December 2026
 

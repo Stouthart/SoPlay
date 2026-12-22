@@ -99,19 +99,19 @@
                             android:textSize="15sp" />
 
                         <nl.stouthart.soplay.Choices
-                        android:id="@+id/room"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp">
+                            android:id="@+id/room"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp">
 
-                        <TextView
-                            style="@style/Segment"
-                            android:text="@string/off" />
+                            <TextView
+                                style="@style/Segment"
+                                android:text="@string/off" />
 
-                        <TextView
-                            style="@style/Segment"
-                            android:text="@string/on" />
-                    </nl.stouthart.soplay.Choices>
+                            <TextView
+                                style="@style/Segment"
+                                android:text="@string/on" />
+                        </nl.stouthart.soplay.Choices>
 
                         <TextView
                             android:id="@+id/state"
@@ -140,19 +140,19 @@
                             android:text="@string/read_ahead" />
 
                         <nl.stouthart.soplay.Choices
-                        android:id="@+id/read_ahead"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp">
+                            android:id="@+id/read_ahead"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp">
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
-                    </nl.stouthart.soplay.Choices>
+                            <TextView style="@style/Segment" />
+                        </nl.stouthart.soplay.Choices>
 
                         <!-- Resync delay: silence before the sound at each start of the stream; 28dp, as between settings. -->
                         <TextView
@@ -161,19 +161,19 @@
                             android:text="@string/resync_delay" />
 
                         <nl.stouthart.soplay.Choices
-                        android:id="@+id/resync_delay"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp">
+                            android:id="@+id/resync_delay"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp">
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
-                    </nl.stouthart.soplay.Choices>
+                            <TextView style="@style/Segment" />
+                        </nl.stouthart.soplay.Choices>
 
                         <!-- Android's media controls for what plays; 28dp, as between settings. -->
                         <TextView
@@ -182,19 +182,19 @@
                             android:text="@string/media_controls" />
 
                         <nl.stouthart.soplay.Choices
-                        android:id="@+id/media_controls"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp">
+                            android:id="@+id/media_controls"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp">
 
-                        <TextView
-                            style="@style/Segment"
-                            android:text="@string/off" />
+                            <TextView
+                                style="@style/Segment"
+                                android:text="@string/off" />
 
-                        <TextView
-                            style="@style/Segment"
-                            android:text="@string/on" />
-                    </nl.stouthart.soplay.Choices>
+                            <TextView
+                                style="@style/Segment"
+                                android:text="@string/on" />
+                        </nl.stouthart.soplay.Choices>
 
                         <!-- Quick skip: Now Playing's two skip buttons, off or how far they go; 28dp, as between settings. -->
                         <TextView
@@ -203,21 +203,21 @@
                             android:text="@string/quick_skip" />
 
                         <nl.stouthart.soplay.Choices
-                        android:id="@+id/quick_skip"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp">
+                            android:id="@+id/quick_skip"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp">
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
+                            <TextView style="@style/Segment" />
 
-                        <TextView style="@style/Segment" />
-                    </nl.stouthart.soplay.Choices>
+                            <TextView style="@style/Segment" />
+                        </nl.stouthart.soplay.Choices>
 
                         <TextView
                             style="@style/Label"
@@ -225,23 +225,23 @@
                             android:text="@string/appearance" />
 
                         <nl.stouthart.soplay.Choices
-                        android:id="@+id/appearance"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp">
+                            android:id="@+id/appearance"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp">
 
-                        <TextView
-                            style="@style/Segment"
-                            android:text="@string/system" />
+                            <TextView
+                                style="@style/Segment"
+                                android:text="@string/system" />
 
-                        <TextView
-                            style="@style/Segment"
-                            android:text="@string/light" />
+                            <TextView
+                                style="@style/Segment"
+                                android:text="@string/light" />
 
-                        <TextView
-                            style="@style/Segment"
-                            android:text="@string/dark" />
-                    </nl.stouthart.soplay.Choices>
+                            <TextView
+                                style="@style/Segment"
+                                android:text="@string/dark" />
+                        </nl.stouthart.soplay.Choices>
 
                         <!-- The version and copyright, last: 28dp below, as between settings, centered, in gray. -->
                         <TextView

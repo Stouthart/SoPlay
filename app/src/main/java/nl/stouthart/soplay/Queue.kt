@@ -11,6 +11,27 @@ internal const val DIDL_HEAD = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/element
     "xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" " +
     "xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\">"
 
+/** An answer's most, in bytes once escaped: SoDeck refuses one over 8 MiB, and the envelope around it is small. */
+private const val PAGE_BYTES = 6 shl 20
+
+/** [s]'s bytes in an answer at most: UTF-8, once escaped as XML's text ([escape]). */
+private fun weight(s: String): Int {
+    var n = 0
+    for (c in s) n += when (c) {
+        '&' -> 5
+        '<', '>' -> 4
+        '"', '\'' -> 6
+        in '\u0000'..'\u007F' -> 1
+        in '\u0080'..'\u07FF' -> 2
+        else -> 3 // A surrogate pair, 4 bytes, counts as 6
+    }
+    return n
+}
+
+/** What a track's own description may not hold, as tags (escaped, as in r:resMD, they are text): another item, or a
+ * description of its own. */
+private val NESTED = listOf("<item", "</item>", "<DIDL-Lite", "</DIDL-Lite")
+
 /**
  * Where it is, kept for the app's next start: the track's address [uri] and the time [ms] in it, and the track's place
  * in the queue [index] and [repeat], which change without the queue (-1 and null: not kept, as before 3.0); and the
@@ -166,13 +187,24 @@ class Queue {
         return true
     }
 
-    /** Places [from]+1 on (count of them; all for 0) as one DIDL-Lite document, and how many that is. */
+    /**
+     * Places [from]+1 on (count of them; all for 0) as one DIDL-Lite document, and how many that is. Fewer where long
+     * descriptions would make the answer pass [PAGE_BYTES], but always the first: a controller goes on from there.
+     */
     fun page(from: Int, count: Int): Pair<String, Int> {
         val start = from.coerceIn(0, items.size)
         val end = if (count <= 0) items.size else start + minOf(items.size - start, count) // A huge count can't wrap
         val text = StringBuilder(DIDL_HEAD)
-        for (i in start until end) text.append(entry(items[i], i + 1))
-        return text.append("</DIDL-Lite>").toString() to end - start
+        var bytes = weight(DIDL_HEAD) + weight("</DIDL-Lite>")
+        var i = start
+        while (i < end) {
+            val row = entry(items[i], i + 1)
+            bytes += weight(row)
+            if (i > start && bytes > PAGE_BYTES) break
+            text.append(row)
+            i++
+        }
+        return text.append("</DIDL-Lite>").toString() to i - start
     }
 
     /**
@@ -334,13 +366,15 @@ class Queue {
         }
 
         /** The item inside a track's description, with the queue's own id for [place]; its address added when the
-         * description names none. */
+         * description names none. An inside that holds another item, or a document of its own, is left out, so one
+         * controller's description can't garble the listing, or add rows to it, for every controller. */
         private fun entry(item: Item, place: Int): String {
             val open = "<item id=\"Q:0/$place\" parentID=\"Q:0\" restricted=\"true\">"
             val from = item.meta.indexOf("<item")
             val body = item.meta.indexOf('>', from.coerceAtLeast(0))
             val to = item.meta.lastIndexOf("</item>")
-            val inner = if (from >= 0 && body in from until to) item.meta.substring(body + 1, to) else ""
+            val inner = (if (from >= 0 && body in from until to) item.meta.substring(body + 1, to) else "")
+                .takeUnless { i -> NESTED.any { i.contains(it, ignoreCase = true) } } ?: ""
             val res = if ("<res" in inner) "" else "<res protocolInfo=\"http-get:*:*:*\">${escape(item.uri)}</res>"
             return "$open$inner$res</item>"
         }
