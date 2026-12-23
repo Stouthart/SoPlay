@@ -19,6 +19,7 @@ import android.util.Log
 class Presence(context: Context, private val player: Player) {
     private val session = MediaSession(context, "SoPlay")
     private var standIn: AudioTrack? = null
+    private var standRate = 0 // The music's rate the stand-in plays beside: 0 before the first is known
     private var shown = ""
 
     /** What ties a notification to this session: with it, Android shows its media controls for what plays. */
@@ -86,13 +87,17 @@ class Presence(context: Context, private val player: Player) {
         stand(playing, on)
     }
 
-    /** The stand-in player: playing with the music, paused with it, gone when the music is. */
+    /**
+     * The stand-in player: playing with the music, paused with it, gone when the music is. It starts anew when the
+     * music's rate is first known or changes (restartsStandIn).
+     */
     private fun stand(playing: Boolean, on: Boolean) {
         try {
             var t = standIn
             if (!on) {
                 t?.release()
                 standIn = null
+                standRate = 0
                 return
             }
             if (t == null) {
@@ -118,12 +123,29 @@ class Presence(context: Context, private val player: Player) {
                 standIn = t
             }
             val started = t.playState == AudioTrack.PLAYSTATE_PLAYING
-            if (playing && !started) t.play() else if (!playing && started) t.pause()
+            val rate = player.playing?.rate ?: 0
+            if (restartsStandIn(playing, started, rate, standRate)) {
+                t.pause()
+                t.play()
+            } else if (playing && !started) {
+                t.play()
+            } else if (!playing && started) {
+                t.pause()
+            }
+            if (playing && rate > 0) standRate = rate
         } catch (e: RuntimeException) { // Without it the music still plays; only the keys may go elsewhere.
             Log.w(TAG, "stand-in", e)
         }
     }
 }
+
+/**
+ * Whether the stand-in, [started] beside music that plays, starts anew: when the music's [rate] is first known or
+ * differs from [was]. The direct output's stream isn't a player Android knows of: a listener to playback notices,
+ * as an app that sets the headphones' codec to the music's rate, then looks again.
+ */
+internal fun restartsStandIn(playing: Boolean, started: Boolean, rate: Int, was: Int) =
+    playing && started && rate > 0 && rate != was
 
 /**
  * Whether Android shows its media controls for what plays: the player among the notifications and on the lock

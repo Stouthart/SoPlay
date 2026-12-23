@@ -1,8 +1,17 @@
-<!-- 3.2 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.3 - December 2026
+
+- **SoDeck chooses Qobuz's quality:** as a track starts, the room tells SoDeck the highest sample rate its output takes as it is: for a USB DAC the highest it takes at 24-bit, for Bluetooth 96 kHz, else 48 kHz. SoDeck asks Qobuz by that, as before: up to 24-bit 192 kHz above 96 kHz, else up to 24-bit 96 kHz. Needs SoDeck 5.3: with an older one, a Qobuz track comes in the service's own quality.
+- **A track at another rate is told to Android:** as it starts, and as the first track's rate is known where that track took a while to open, an app that sets the headphones' Bluetooth codec to the music's rate sees the change within seconds, rather than only once something else changes. SoPlay plays as before.
+- **The output's rate shows as it changes:** while a track plays, a change of the rate its output runs at, as the headphones' Bluetooth codec set to another rate, shows on Now Playing and in SoDeck within five seconds, rather than within a minute. Only the rate is looked at, a number Android keeps in SoPlay itself, so playing isn't held up.
+- **A ⊖ from an old queue page does nothing:** a track a controller takes out of the queue goes only while the queue is as the controller last read it. Where it changed since, as from the device's screen, or SoPlay started again since, nothing goes, rather than the track now in that place, and SoDeck 5.3 says so in a note.
+
+Upgrading from 3.2: nothing to do.
 
 ## 3.2 - December 2026
 

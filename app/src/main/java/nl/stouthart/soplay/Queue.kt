@@ -5,6 +5,8 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
 
 /** How a description (DIDL-Lite) opens, as a speaker writes it. */
 internal const val DIDL_HEAD = "<DIDL-Lite xmlns:dc=\"http://purl.org/dc/elements/1.1/\" " +
@@ -71,8 +73,8 @@ class Queue {
     var index = 0
         private set
 
-    /** Goes up with every change, so a controller sees its page of the queue is old. */
-    var version = 1
+    /** Changes with every change, so a controller sees its page of the queue is old, also one from before a restart. */
+    var version = revision()
         private set
 
     var shuffle = false
@@ -112,7 +114,7 @@ class Queue {
         chars += more
         if (index >= first) index += added.size
         if (index == 0 && items.isNotEmpty()) index = 1
-        version++
+        version = revision()
         if (shuffle && order.isNotEmpty()) mix(first, added.size) else reorder()
         return first
     }
@@ -126,7 +128,7 @@ class Queue {
         val drawn = order.indexOf(place)
         val current = index == place
         chars -= items.removeAt(place - 1).chars
-        version++
+        version = revision()
         if (shuffle) {
             order = order.filter { it != place }.map { if (it > place) it - 1 else it }
             if (current) index = order.getOrNull(drawn) ?: order.lastOrNull() ?: 0 else if (index > place) index--
@@ -260,7 +262,7 @@ class Queue {
         index = at
         repeat = again
         shuffle = mixed
-        version++
+        version = revision()
         if (draw.isEmpty()) reorder() else order = draw
     }
 
@@ -272,7 +274,7 @@ class Queue {
     }
 
     private fun changed() {
-        version++
+        version = revision()
         reorder()
     }
 
@@ -291,6 +293,11 @@ class Queue {
     }
 
     companion object {
+        /** The versions, from a start of their own in each run of the app, as a controller's page of the queue can
+         * outlive the run it was read in; never 0, which a controller sends for no check (asSeen). */
+        private val versions = AtomicInteger(Random.nextInt(1, Int.MAX_VALUE))
+        private fun revision() = versions.updateAndGet { if (it == Int.MAX_VALUE) 1 else it + 1 }
+
         /** The most tracks a queue takes and reads back: far more than a controller queues, and a bound on a file
          * that isn't one. */
         const val MAX_KEPT = 10_000

@@ -50,6 +50,10 @@ private const val LONG_MS = 15 * 60_000L // A track this long, as a podcast's ep
 private const val NEAR_END_MS = 30_000L // Left this close to its end, it has been heard: it starts over
 private const val REVIVES = 3 // A track's stream that Android lets go of is opened anew this often at most (revive)
 private const val MAX_SAMPLE = 16 shl 20 // A sample of the track larger than this is no audio: a file made to break it
+private const val RATE_EVERY_MS = 5000L // While a track plays, the output's rate is looked at this often (rateDue)
+
+/** Whether the output's rate is to be looked at again, at [now], last looked at [at]: every RATE_EVERY_MS. */
+internal fun rateDue(now: Long, at: Long) = now - at >= RATE_EVERY_MS
 
 /**
  * What plays: the source's format, the rate the output behind it runs at (0: unknown), and whether that is the
@@ -735,6 +739,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private var pendingPositionMs = startAt // Kept until the requested position has playable samples.
         private var out: Output? = null
         private var outRate = 0
+        private var rateAt = 0L // When the output's rate was last looked at, as it plays (rateDue)
         private var outBits = 0
         private var outChannels = 0
         private var openedFor: OpenedFor? = null // What out was opened for
@@ -1006,11 +1011,12 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private fun one(): Boolean {
             release()
             // A library file where it is; one on the network with the read-ahead as set now: a new choice counts from
-            // this track on. A music service's track from SoDeck in the quality the output takes now (serviceQuality),
-            // and at 27, up to twice 7's bytes a second, with twice the read-ahead: as many seconds of it.
+            // this track on. A music service's track from SoDeck with the highest rate the output takes now, which
+            // SoDeck chooses its quality by (outputMaxRate); above 96 kHz, up to twice the bytes a second, with twice
+            // the read-ahead: as many seconds of it.
             val s = if (localTrack(url)) FileSource(context, url) else {
-                val quality = if (deckService(url)) serviceQuality(audio) else null
-                HttpSource(url, ReadAhead.get(context) * 1024 * (if (quality == "27") 2 else 1), quality)
+                val rate = if (deckService(url)) outputMaxRate(audio) else null
+                HttpSource(url, ReadAhead.get(context) * 1024 * (if ((rate ?: 0) > 96_000) 2 else 1), rate)
             }
             source = s
             if (quit) return false
@@ -1455,6 +1461,14 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     this@Player.underruns = dry
                     changed()
                 }
+                // The output's rate, as the headphones' codec set to another rate mid-track: the rate alone, a number
+                // Android keeps in this process; the full read (reread), which asks the audio server whether the
+                // output is still direct, only where it moved. Shown here and told to a controller at once.
+                val now = SystemClock.elapsedRealtime()
+                if (rateDue(now, rateAt)) {
+                    rateAt = now
+                    if (o.outputRate != this@Player.playing?.outputRate && reread()) changed()
+                }
             }
         }
 
@@ -1777,10 +1791,10 @@ internal class FileSource(context: Context, uri: String) : Source {
  * The file over HTTP, as the parser reads it, fetched ahead of it: a thread of its own keeps up to [capacity] bytes
  * waiting, so a pause in the network isn't heard until those have played. A seek to a place that is waiting already
  * costs nothing; one elsewhere asks the server for the file from there, as a range. A fetch the network drops is
- * tried once more from where it was. [quality] is asked of SoDeck at each fetch, where given (X-Deck-Quality): the same
- * for all of the track's, as another would be another file.
+ * tried once more from where it was. [rate], the highest the output takes, is told SoDeck at each fetch, where given
+ * (X-Deck-Rate): the same for all of the track's, as another quality would be another file.
  */
-internal class HttpSource(private val url: String, capacity: Int, private val quality: String? = null) : Source {
+internal class HttpSource(private val url: String, capacity: Int, private val rate: Int? = null) : Source {
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Java's Object, for wait and notifyAll: Any has neither.
     private val lock = Object()
     private val ring = ByteArray(capacity)
@@ -1834,7 +1848,7 @@ internal class HttpSource(private val url: String, capacity: Int, private val qu
                             c.readTimeout = 15_000
                             c.setRequestProperty("Accept-Encoding", "identity") // As it is: a packed reply's length isn't the file's
                             if (place > 0) c.setRequestProperty("Range", "bytes=$place-")
-                            if (hop++ == 0) quality?.let { c.setRequestProperty("X-Deck-Quality", it) } // SoDeck's alone
+                            if (hop++ == 0) rate?.let { c.setRequestProperty("X-Deck-Rate", it.toString()) } // SoDeck's alone
                         }
                         val code = c.responseCode
                         val length = c.contentLengthLong

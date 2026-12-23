@@ -332,7 +332,19 @@ class QueueTest {
         assertEquals(0, q.page(2, 5).second)
         assertEquals(1, q.page(0, 1).second)
         q.remove(1)
-        assertTrue(q.version > v)
+        assertTrue(q.version != v)
+    }
+
+    @Test
+    fun aPageFromBeforeTheQueueRestartIsRefused() {
+        val q = filled(1)
+        val seen = q.version.toString()
+        q.remove(1)
+        q.add(items("replacement"), 0)
+        val restored = Queue()
+        read(restored, written(q))
+        assertEquals("http://nas/replacement.flac", restored.current?.uri)
+        assertFalse(asSeen(seen, restored.version))
     }
 
     /** Tracks whose descriptions would make an answer too large for SoDeck come in more than one page; none is lost. */

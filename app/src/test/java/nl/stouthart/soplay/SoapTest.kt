@@ -231,4 +231,15 @@ class SoapTest {
         assertEquals("AB\t\n\r é \uD83C\uDFB5 &amp;&lt;&gt;&quot;&apos;", escape("A\u0001B\t\n\r é \uD83C\uDFB5 &<>\"'"))
         assertEquals("", escape("\u0000\u001F\uFFFE\uFFFF"))
     }
+
+    /** A controller's ⊖ takes a track out only of the queue its page showed (UpdateID), or when it names none. */
+    @Test
+    fun aRemoveFromAnOldPageIsRefused() {
+        assertTrue(asSeen("5", 5))
+        assertFalse(asSeen("5", 6)) // The queue changed since the page was read
+        assertTrue(asSeen(null, 6))
+        assertTrue(asSeen("", 6))
+        assertTrue(asSeen("0", 6))
+        assertFalse(asSeen("x", 6))
+    }
 }

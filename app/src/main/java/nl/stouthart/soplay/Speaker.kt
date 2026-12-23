@@ -25,6 +25,12 @@ fun speakerId(context: Context): String {
     return "RINCON_${own}0$PORT"
 }
 
+/**
+ * A controller's UpdateID [seen] is the queue's [version] now: its page of the queue still says which track is where.
+ * None, or 0, asks for no check.
+ */
+internal fun asSeen(seen: String?, version: Int) = seen.isNullOrEmpty() || seen == "0" || seen.toIntOrNull() == version
+
 private const val NAME_AGE_MS = 5_000L
 private const val PAGE = 100 // Tracks in one Browse of the queue at most, as a speaker gives
 
@@ -167,7 +173,10 @@ class Speaker(private val context: Context, private val id: String, private val 
         }
         "RemoveTrackFromQueue" -> {
             val place = call.arg("ObjectID")?.removePrefix("Q:0/")?.toIntOrNull()
-            if (place != null && player.remove(place)) Reply.ok() else Reply.error(701) // No such object
+            val seen = call.arg("UpdateID")
+            // In one turn, as the screen's own ⊖: from the queue the controller's page showed, or none is taken out
+            val removed = place != null && player.inTurn { asSeen(seen, player.queueVersion) && player.remove(place) }
+            if (removed) Reply.ok() else Reply.error(701) // No such object: not there, or not where the page had it
         }
         "GetTransportInfo" -> Reply.ok(
             "CurrentTransportState" to player.state.upnp,

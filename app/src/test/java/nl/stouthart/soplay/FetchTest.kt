@@ -100,7 +100,7 @@ class FetchTest {
                     "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${stream.localPort}/a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
                 )
             }.use { deck ->
-                val source = HttpSource("http://127.0.0.1:${deck.localPort}/file?u=x-sonos-http%3Atrack%253a1%253a5.mp3&s=ab", 512, "27")
+                val source = HttpSource("http://127.0.0.1:${deck.localPort}/file?u=x-sonos-http%3Atrack%253a1%253a5.mp3&s=ab", 512, 192_000)
                 try {
                     assertTrue(source.read(ByteArray(16), 0, 16) > 0)
                 } finally {
@@ -109,8 +109,8 @@ class FetchTest {
             }
         }
         assertEquals(2, asked.size)
-        assertTrue(asked[0].contains("X-Deck-Quality: 27"))
-        assertTrue(asked[1].none { it.startsWith("X-Deck-Quality", ignoreCase = true) })
+        assertTrue(asked[0].contains("X-Deck-Rate: 192000"))
+        assertTrue(asked[1].none { it.startsWith("X-Deck-Rate", ignoreCase = true) })
     }
 
     /**
@@ -138,7 +138,7 @@ class FetchTest {
                     "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${stream.localPort}/a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(),
                 )
             }.use { deck ->
-                val source = HttpSource("http://127.0.0.1:${deck.localPort}/file?u=x-sonos-http%3Atrack%253a1%253a5.flac&s=ab", 512, "27")
+                val source = HttpSource("http://127.0.0.1:${deck.localPort}/file?u=x-sonos-http%3Atrack%253a1%253a5.flac&s=ab", 512, 192_000)
                 try {
                     val buffer = ByteArray(16)
                     assertTrue(source.read(buffer, 0, 16) > 0)
@@ -151,10 +151,10 @@ class FetchTest {
             }
         }
         assertEquals(2, toDeck.size)
-        assertTrue(toDeck[0].contains("X-Deck-Quality: 27") && toDeck[0].none { it.startsWith("Range:") })
-        assertTrue(toDeck[1].contains("X-Deck-Quality: 27") && toDeck[1].contains("Range: bytes=50000-"))
+        assertTrue(toDeck[0].contains("X-Deck-Rate: 192000") && toDeck[0].none { it.startsWith("Range:") })
+        assertTrue(toDeck[1].contains("X-Deck-Rate: 192000") && toDeck[1].contains("Range: bytes=50000-"))
         assertTrue(toStream[1].contains("Range: bytes=50000-"))
-        assertTrue(toStream.flatten().none { it.startsWith("X-Deck-Quality", ignoreCase = true) })
+        assertTrue(toStream.flatten().none { it.startsWith("X-Deck-Rate", ignoreCase = true) })
         assertTrue(toDeck.flatten().any { it == "User-Agent: SoPlay/${BuildConfig.VERSION_NAME}" })
     }
 
