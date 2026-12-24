@@ -298,7 +298,7 @@ internal val MUSIC = AudioAttributes.Builder()
  * What Android itself says of this kind of stream on the device it plays to now: whether a direct output takes it.
  * Asked each time: the device may be another by now, as headphones for the phone's speaker.
  */
-private fun directHere(rate: Int, bits: Int, channels: Int): Boolean {
+internal fun directHere(rate: Int, bits: Int, channels: Int): Boolean {
     val format = AudioFormat.Builder()
         .setSampleRate(rate)
         .setEncoding(if (bits == 16) AudioFormat.ENCODING_PCM_16BIT else AudioFormat.ENCODING_PCM_24BIT_PACKED)

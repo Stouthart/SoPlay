@@ -42,6 +42,7 @@
     <string name="repeat_all">All</string> <!-- Repeat's state, for TalkBack. -->
     <string name="repeat_one">One</string>
     <string name="position">Position</string> <!-- The time bar, for TalkBack. -->
+    <string name="position_of">%1$s of %2$s</string> <!-- Where its knob is: 1:02 of 3:45. -->
     <string name="back_to">Back to %1$s</string> <!-- The level above in a head, for TalkBack. -->
     <string name="close">Close</string>
     <string name="clear">Clear</string>

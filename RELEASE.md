@@ -1,8 +1,27 @@
-<!-- 3.3 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.4 - December 2026
+
+- **Play next plays next, with Shuffle on too:** tracks a controller adds to play next come right after the one that plays, in their own order.
+- **A track that breaks off goes on from there:** where the Wi-Fi drops or the server stops, the next Play goes on from where the track was. A WAV stream that can only start over after its connection broke stops, as its samples could come out as loud noise.
+- **A track's underruns are its own:** a track stopped while it was still busy can't add its count, or its output's rate, to the next one, and a track whose output Android let go of keeps its count as it plays on. The notification changes only where what it shows does, so a stretch of underruns doesn't keep Android from showing the next track there.
+- **A steady Now Playing:** it stays open, and so do the media controls, as a controller plays something else; its buttons keep their place while a track loads; a cover stays until the next track's is there; and in a short window the cover gives way to the controls, which can scroll if they still don't fit.
+- **The media controls:** Next while paused goes to the next track and stays paused, with the controls in place; Next is there only where a track follows; and a stream without a title shows its host, not its full address.
+- **A track's length in SoDeck** shows while the track loads or is stopped, too.
+- **An empty queue in SoDeck** has Previous, Play and Next grayed out, as a Sonos room's.
+- **Taps at the right edge of a long list count,** as on the queue's ⊖: only the scroll handle itself takes a drag there.
+- **Pages keep their place:** the library's pages, the queue and Settings stay where they were scrolled to as the Appearance changes, and the library's tabs stand while it loads.
+- **Settings shows the room's address as it is,** also as the device moves to another network with Settings open.
+- **TalkBack** says which track in a list is the one that plays, and reads the time bar as `1:02 of 3:45`.
+- **A tablet turns with you** after a split screen, too.
+- **A broken file fails alone:** one that asks for more memory than there is ends with a note, and SoPlay stays up.
+- **Lighter on the battery:** the place in a long track is written once every 5 seconds, and a paused player sleeps until it's needed.
+
+Upgrading from 3.3: nothing to do.
 
 ## 3.3 - December 2026
 

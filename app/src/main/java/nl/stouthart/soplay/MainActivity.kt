@@ -19,8 +19,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Parcelable
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.util.SparseArray
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -34,6 +36,7 @@ import android.window.OnBackInvokedDispatcher
 import java.net.Inet4Address
 
 private const val PAGES = "pages" // In the screen's saved state: the pages open over the library, by their keys
+private const val PLACE = "place:" // And before a key: where that page, under the one that shows, was scrolled to
 private const val ASK_MUSIC = 1
 private const val ASK_NETWORK = 2
 private const val PICK_FOLDER = 3
@@ -131,12 +134,18 @@ class MainActivity : Activity() {
         // The pages that were open, where Android rebuilds the screen, as for a new Appearance: those the library
         // still has.
         b?.getStringArrayList(PAGES)?.forEach { key -> page(key)?.let(stack::add) }
+        for (page in stack.dropLast(1)) b?.getSparseParcelableArray(PLACE + page.key, Parcelable::class.java)?.let {
+            page.show() // Its rows first: a list has no place without them
+            page.view.restoreHierarchyState(it)
+        }
         front()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
         out.putStringArrayList(PAGES, ArrayList(stack.drop(1).map { it.key }))
+        // Android keeps the place of the page on the screen; those under it aren't on it.
+        for (page in stack.dropLast(1)) out.putSparseParcelableArray(PLACE + page.key, SparseArray<Parcelable>().also(page.view::saveHierarchyState))
     }
 
     override fun onStart() {

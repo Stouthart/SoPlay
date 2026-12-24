@@ -1,6 +1,7 @@
 package nl.stouthart.soplay
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -10,6 +11,7 @@ import java.net.Socket
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 class FetchTest {
@@ -211,6 +213,64 @@ class FetchTest {
                 assertTrue(source.read(buffer, 0, 16) > 0)
                 assertEquals(2.toByte(), buffer[0]) // The second fetch's
                 assertEquals(listOf("whole", "Range: bytes=4000-"), ranges.toList())
+            } finally {
+                source.close()
+            }
+        }
+    }
+
+    /**
+     * A WAV stream without a size, its connection broken, comes from its start again: it ends there. Read on, its
+     * samples would be cut at the wrong byte: 24-bit ones after the 44 bytes of its head, 16-bit ones after a break
+     * between their bytes. That is noise, as loud as it gets.
+     */
+    @Test(timeout = 10_000)
+    fun aWavStreamEndsWhereItsConnectionDrops() = droppedWav()
+
+    @Test(timeout = 10_000)
+    fun aWavStreamWithASplitHeaderEndsWhereItsConnectionDrops() = droppedWav(splitHeader = true)
+
+    @Test(timeout = 10_000)
+    fun aWavStreamDoesNotSpliceAReplayIntoItsHeader() = droppedWav(dropInHeader = true)
+
+    private fun droppedWav(splitHeader: Boolean = false, dropInHeader: Boolean = false) {
+        val head = "RIFF".toByteArray() + ByteArray(40)
+        val fetches = AtomicInteger()
+        val firstByte = CountDownLatch(1)
+        val read = CountDownLatch(1)
+        server { it, _ ->
+            val first = fetches.incrementAndGet() == 1
+            val out = it.getOutputStream()
+            out.write("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nConnection: close\r\n\r\n".toByteArray())
+            if (first && dropInHeader) {
+                out.write(head, 0, 1)
+            } else if (first && splitHeader) {
+                out.write(head, 0, 1)
+                out.flush()
+                if (!firstByte.await(3, TimeUnit.SECONDS)) return@server
+                out.write(head, 1, head.size - 1)
+            } else {
+                out.write(head)
+            }
+            if (!first || !dropInHeader) out.write(ByteArray(if (first) 6_000 else 24_000))
+            out.flush()
+            if (first) {
+                read.await(5, TimeUnit.SECONDS)
+                it.setSoLinger(true, 0) // A reset, as a network that drops it, not an end
+            }
+        }.use { live ->
+            val source = HttpSource("http://127.0.0.1:${live.localPort}/live.wav", 64 * 1024)
+            try {
+                val buffer = ByteArray(if (dropInHeader) 1 else head.size + 6_000)
+                var got = 0
+                if (splitHeader) {
+                    got = source.read(buffer, 0, buffer.size)
+                    assertEquals(1, got)
+                    firstByte.countDown()
+                }
+                while (got < buffer.size) got += source.read(buffer, got, buffer.size - got).also { n -> assertTrue(n > 0) }
+                read.countDown()
+                assertThrows(IOException::class.java) { source.read(buffer, 0, minOf(16, buffer.size)) }
             } finally {
                 source.close()
             }

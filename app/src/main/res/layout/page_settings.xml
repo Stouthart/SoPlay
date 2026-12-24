@@ -9,7 +9,9 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
+        <!-- Its id keeps its place where Android makes the screen anew, as for a new Appearance. -->
         <ScrollView
+            android:id="@+id/cards"
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 

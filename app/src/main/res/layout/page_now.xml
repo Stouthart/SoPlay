@@ -19,171 +19,178 @@
             android:paddingTop="@dimen/under_head"
             android:paddingBottom="16dp">
 
-            <nl.stouthart.soplay.Fit
+            <ScrollView
+                android:id="@+id/now_scroll"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:gravity="center"
-                android:orientation="vertical">
+                android:fillViewport="true">
 
-                <!-- The cover alone gives way: square, its height set by the column (Fit). 20dp to the name. -->
-                <nl.stouthart.soplay.Square
-                    android:id="@+id/now_art"
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginBottom="20dp"
-                    android:importantForAccessibility="no"
-                    android:scaleType="centerCrop"
-                    android:src="@drawable/cover_none" />
-
-                <TextView
-                    android:id="@+id/now_title"
+                <nl.stouthart.soplay.Fit
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:fontFamily="roboto"
-                    android:textFontWeight="500"
                     android:gravity="center"
-                    android:lineHeight="29sp"
-                    android:maxLines="2"
-                    android:minHeight="29sp"
-                    android:textColor="@color/text"
-                    android:textSize="22sp" />
+                    android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/now_by"
-                    style="@style/Meta"
-                    android:layout_marginTop="2dp"
-                    android:gravity="center" />
-
-                <!-- The format: green when it is lossless. -->
-                <TextView
-                    android:id="@+id/now_format"
-                    style="@style/Meta"
-                    android:layout_marginTop="2dp"
-                    android:gravity="center" />
-
-                <!-- The output: its rate green when it runs at the track's own, the direct one named, and in the
-                     warning color when Android's mixer resamples; then the media volume, the underruns and, last, the name of what it plays to. -->
-                <TextView
-                    android:id="@+id/now_output"
-                    style="@style/Meta"
-                    android:layout_marginTop="2dp"
-                    android:gravity="center" />
-
-                <!-- 40dp to take with a finger, its 4dp line in the middle and as long as the column is wide: the
-                     knob stays within it, so the times under it stand at the line's ends. -->
-                <SeekBar
-                    android:id="@+id/seek"
-                    android:layout_width="match_parent"
-                    android:layout_height="40dp"
-                    android:layout_marginTop="3dp"
-                    android:background="@null"
-                    android:contentDescription="@string/position"
-                    android:paddingStart="0dp"
-                    android:paddingEnd="0dp"
-                    android:progressDrawable="@drawable/seek_line"
-                    android:splitTrack="false"
-                    android:thumb="@drawable/seek_knob"
-                    android:thumbOffset="0dp" />
-
-                <LinearLayout
-                    android:id="@+id/times"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="-9dp"
-                    android:orientation="horizontal">
+                    <!-- The cover alone gives way: square, its height set by the column (Fit). 20dp to the name. -->
+                    <nl.stouthart.soplay.Square
+                        android:id="@+id/now_art"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_gravity="center_horizontal"
+                        android:layout_marginBottom="20dp"
+                        android:importantForAccessibility="no"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/cover_none" />
 
                     <TextView
-                        android:id="@+id/now_at"
-                        style="@style/Meta"
-                        android:layout_width="0dp"
-                        android:layout_weight="1" />
+                        android:id="@+id/now_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="roboto"
+                        android:textFontWeight="500"
+                        android:gravity="center"
+                        android:lineHeight="29sp"
+                        android:maxLines="2"
+                        android:minHeight="29sp"
+                        android:textColor="@color/text"
+                        android:textSize="22sp" />
 
                     <TextView
-                        android:id="@+id/now_length"
+                        android:id="@+id/now_by"
                         style="@style/Meta"
-                        android:layout_width="wrap_content" />
-                </LinearLayout>
+                        android:layout_marginTop="2dp"
+                        android:gravity="center" />
 
-                <!-- Shuffle, Previous, Play, Next, Repeat: 32dp between them by what is drawn, a circle's edge or
-                     a glyph's (Shuffle's 13dp inside its 40dp, Repeat's 12dp); Play alone larger, 56dp. With Quick
-                     skip its two buttons stand beside Play, and the row sets what is between all seven (Transport). -->
-                <nl.stouthart.soplay.Transport
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:gravity="center"
-                    android:orientation="horizontal">
+                    <!-- The format: green when it is lossless. -->
+                    <TextView
+                        android:id="@+id/now_format"
+                        style="@style/Meta"
+                        android:layout_marginTop="2dp"
+                        android:gravity="center" />
 
-                    <ImageView
-                        android:id="@+id/shuffle"
-                        style="@style/Icon.Flat"
-                        android:contentDescription="@string/shuffle"
-                        android:src="@drawable/ic_shuffle" />
+                    <!-- The output: its rate green when it runs at the track's own, the direct one named, and in the
+                         warning color when Android's mixer resamples; then the media volume, the underruns and, last, the name of what it plays to. -->
+                    <TextView
+                        android:id="@+id/now_output"
+                        style="@style/Meta"
+                        android:layout_marginTop="2dp"
+                        android:gravity="center" />
 
-                    <ImageView
-                        android:id="@+id/previous"
-                        style="@style/Icon"
-                        android:layout_marginStart="19dp"
-                        android:contentDescription="@string/previous"
-                        android:src="@drawable/ic_previous" />
+                    <!-- 40dp to take with a finger, its 4dp line in the middle and as long as the column is wide: the
+                         knob stays within it, so the times under it stand at the line's ends. -->
+                    <SeekBar
+                        android:id="@+id/seek"
+                        android:layout_width="match_parent"
+                        android:layout_height="40dp"
+                        android:layout_marginTop="3dp"
+                        android:background="@null"
+                        android:contentDescription="@string/position"
+                        android:paddingStart="0dp"
+                        android:paddingEnd="0dp"
+                        android:progressDrawable="@drawable/seek_line"
+                        android:splitTrack="false"
+                        android:thumb="@drawable/seek_knob"
+                        android:thumbOffset="0dp" />
 
-                    <!-- Quick skip's buttons, there while it is on: the replay arrow, mirrored for on, with the step in
-                         its circle. -->
-                    <FrameLayout
-                        android:id="@+id/skip_back"
-                        style="@style/Skip">
-
-                        <ImageView
-                            style="@style/SkipArrow"
-                            android:contentDescription="@null" />
-
-                        <TextView
-                            android:id="@+id/skip_back_s"
-                            style="@style/SkipStep" />
-                    </FrameLayout>
-
-                    <ImageView
-                        android:id="@+id/play"
-                        android:layout_width="56dp"
-                        android:layout_height="56dp"
-                        android:layout_marginStart="32dp"
-                        android:background="@drawable/circle"
-                        android:contentDescription="@string/play"
-                        android:focusable="true"
-                        android:padding="14dp"
-                        android:src="@drawable/ic_play" />
-
-                    <FrameLayout
-                        android:id="@+id/skip_on"
-                        style="@style/Skip">
-
-                        <ImageView
-                            style="@style/SkipArrow"
-                            android:contentDescription="@null"
-                            android:scaleX="-1" />
+                    <LinearLayout
+                        android:id="@+id/times"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="-9dp"
+                        android:orientation="horizontal">
 
                         <TextView
-                            android:id="@+id/skip_on_s"
-                            style="@style/SkipStep" />
-                    </FrameLayout>
+                            android:id="@+id/now_at"
+                            style="@style/Meta"
+                            android:layout_width="0dp"
+                            android:layout_weight="1" />
 
-                    <ImageView
-                        android:id="@+id/next"
-                        style="@style/Icon"
-                        android:layout_marginStart="32dp"
-                        android:contentDescription="@string/next"
-                        android:src="@drawable/ic_next" />
+                        <TextView
+                            android:id="@+id/now_length"
+                            style="@style/Meta"
+                            android:layout_width="wrap_content" />
+                    </LinearLayout>
 
-                    <ImageView
-                        android:id="@+id/repeat"
-                        style="@style/Icon.Flat"
-                        android:layout_marginStart="20dp"
-                        android:contentDescription="@string/repeat"
-                        android:src="@drawable/ic_repeat" />
-                </nl.stouthart.soplay.Transport>
-            </nl.stouthart.soplay.Fit>
+                    <!-- Shuffle, Previous, Play, Next, Repeat: 32dp between them by what is drawn, a circle's edge or
+                         a glyph's (Shuffle's 13dp inside its 40dp, Repeat's 12dp); Play alone larger, 56dp. With Quick
+                         skip its two buttons stand beside Play, and the row sets what is between all seven (Transport). -->
+                    <nl.stouthart.soplay.Transport
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center"
+                        android:orientation="horizontal">
+
+                        <ImageView
+                            android:id="@+id/shuffle"
+                            style="@style/Icon.Flat"
+                            android:contentDescription="@string/shuffle"
+                            android:src="@drawable/ic_shuffle" />
+
+                        <ImageView
+                            android:id="@+id/previous"
+                            style="@style/Icon"
+                            android:layout_marginStart="19dp"
+                            android:contentDescription="@string/previous"
+                            android:src="@drawable/ic_previous" />
+
+                        <!-- Quick skip's buttons, there while it is on: the replay arrow, mirrored for on, with the step in
+                             its circle. -->
+                        <FrameLayout
+                            android:id="@+id/skip_back"
+                            style="@style/Skip">
+
+                            <ImageView
+                                style="@style/SkipArrow"
+                                android:contentDescription="@null" />
+
+                            <TextView
+                                android:id="@+id/skip_back_s"
+                                style="@style/SkipStep" />
+                        </FrameLayout>
+
+                        <ImageView
+                            android:id="@+id/play"
+                            android:layout_width="56dp"
+                            android:layout_height="56dp"
+                            android:layout_marginStart="32dp"
+                            android:background="@drawable/circle"
+                            android:contentDescription="@string/play"
+                            android:focusable="true"
+                            android:padding="14dp"
+                            android:src="@drawable/ic_play" />
+
+                        <FrameLayout
+                            android:id="@+id/skip_on"
+                            style="@style/Skip">
+
+                            <ImageView
+                                style="@style/SkipArrow"
+                                android:contentDescription="@null"
+                                android:scaleX="-1" />
+
+                            <TextView
+                                android:id="@+id/skip_on_s"
+                                style="@style/SkipStep" />
+                        </FrameLayout>
+
+                        <ImageView
+                            android:id="@+id/next"
+                            style="@style/Icon"
+                            android:layout_marginStart="32dp"
+                            android:contentDescription="@string/next"
+                            android:src="@drawable/ic_next" />
+
+                        <ImageView
+                            android:id="@+id/repeat"
+                            style="@style/Icon.Flat"
+                            android:layout_marginStart="20dp"
+                            android:contentDescription="@string/repeat"
+                            android:src="@drawable/ic_repeat" />
+                    </nl.stouthart.soplay.Transport>
+                </nl.stouthart.soplay.Fit>
+            </ScrollView>
         </nl.stouthart.soplay.Capped>
     </nl.stouthart.soplay.Behind>
 

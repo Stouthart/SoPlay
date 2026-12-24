@@ -4,8 +4,8 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.ViewGroup
 
-const val BOTH_DP = 431 // A screen this wide, three tiles across, has room for the level above and the mini player's skips
-const val BRAND_DP = 597 // From this width, four tiles across, a tablet upright: the library's head has its tab's name
+const val BOTH_DP = 431 // A screen this wide, three of Deck's tiles across, has room for the level above and the mini player's skips
+const val BRAND_DP = 597 // From this width, four of Deck's, a tablet upright: the library's head has its tab's name
 
 /**
  * The width of the app's name, [above] wide, before the page's own, [name] wide: whole where both fit in [room], else

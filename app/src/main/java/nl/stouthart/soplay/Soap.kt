@@ -364,7 +364,7 @@ class Server(
                 out.write(text)
                 out.flush()
             }
-        } catch (e: Exception) { // A caller that hung up or sent half a request.
+        } catch (e: Throwable) { // A caller that hung up or sent half a request; or no memory left for its answer.
             Log.w(TAG, "command", e)
         }
     }

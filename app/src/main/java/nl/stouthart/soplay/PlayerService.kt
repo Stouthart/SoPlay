@@ -10,7 +10,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.media.AudioManager
+import android.media.session.MediaSession
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -70,10 +72,12 @@ class PlayerService : Service() {
             addresses = now
             search.stop()
             search.start()
+            app.listener?.run() // Settings names the address
         }
 
         override fun onLost(network: Network) {
             addresses = emptyList()
+            app.listener?.run()
         }
     }
 
@@ -127,11 +131,22 @@ class PlayerService : Service() {
         return START_NOT_STICKY
     }
 
-    /** False where Android refuses it, as a start from the background: the service ends. */
+    private var shown: Shown? = null // What the notification showed as it was last posted
+
+    /**
+     * False where Android refuses it, as a start from the background: the service ends. A notification that would
+     * show what it shows already isn't posted again: a change it doesn't show, as a track's count of underruns, which
+     * can come many times a second, posts none, and Android, which drops an app's notifications past about five a
+     * second, doesn't drop the one that tells of the next track.
+     */
     private fun foreground(): Boolean = try {
-        val n = notification()
-        val id = if (n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) MEDIA_NOTE else PLAIN_NOTE
-        startForeground(id, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        val now = shows()
+        if (now != shown) {
+            val n = notification(now)
+            val id = if (n.extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) MEDIA_NOTE else PLAIN_NOTE
+            startForeground(id, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            shown = now
+        }
         true
     } catch (e: Exception) {
         Log.w(TAG, "startForeground", e)
@@ -169,7 +184,8 @@ class PlayerService : Service() {
         val state = app.player.state
         val busy = state == PlayState.LOADING || state == PlayState.PLAYING
         if (busy && !wake.isHeld) wake.acquire(12 * 60 * 60 * 1000L) else if (!busy && wake.isHeld) wake.release()
-        foreground() // The notification's text, renewed; after the session, which the media controls show
+        // The notification's text, renewed where it changed; after the session, which the media controls show
+        foreground()
     }
 
     /** The speaker goes: no answer to a search, no server. */
@@ -217,22 +233,35 @@ class PlayerService : Service() {
         return localCoverFile(this, track)?.let { Document(it, "image/jpeg") }
     }
 
-    private fun notification(): Notification {
+    /**
+     * What the notification shows now: its title, and Android's media controls, where chosen: it shows them for a
+     * notification that names the session, and takes the track, the time and the buttons from the session. Not while
+     * nothing plays.
+     */
+    private fun shows(): Shown {
         val player = app.player
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stopped = player.state == PlayState.STOPPED
-        val title = didl(player.meta, "dc:title")
+        val title = if (stopped) {
+            getString(R.string.ready)
+        } else {
+            mediaTitle(player.meta, player.uri) ?: getString(R.string.app_name)
+        }
+        if (stopped || !MediaControls.get(this)) return Shown(title)
+        return Shown(title, app.presence.token, player.artSmall)
+    }
+
+    private fun notification(s: Shown): Notification {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_speaker)
-            .setContentTitle(if (stopped || title == null) getString(R.string.ready) else title)
+            .setContentTitle(s.title)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
-        // Android's media controls, where chosen: it shows them for a notification of this style that names the
-        // session, and takes the track, the time and the buttons from the session. Not while nothing plays.
-        if (!stopped && MediaControls.get(this)) {
-            n.setStyle(Notification.MediaStyle().setMediaSession(app.presence.token))
-            player.artSmall?.let { n.setLargeIcon(it) }
-        }
+        s.session?.let { n.setStyle(Notification.MediaStyle().setMediaSession(it)) }
+        s.cover?.let { n.setLargeIcon(it) }
         return n.build()
     }
 }
+
+/** What the notification shows: its title, and with the media controls the session and the cover (the same picture). */
+private data class Shown(val title: String, val session: MediaSession.Token? = null, val cover: Bitmap? = null)

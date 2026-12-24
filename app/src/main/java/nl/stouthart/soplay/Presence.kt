@@ -1,6 +1,7 @@
 package nl.stouthart.soplay
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -8,6 +9,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.util.Log
+import java.net.URI
+import java.net.URISyntaxException
 
 /**
  * What makes Android see SoPlay as the app that plays, so the play and pause keys come here: a headset's buttons, and
@@ -17,10 +20,12 @@ import android.util.Log
  * of silence, started and paused with the music.
  */
 class Presence(context: Context, private val player: Player) {
+    private data class Shown(val meta: String, val uri: String, val duration: Long, val picture: Bitmap?, val generation: Int)
+
     private val session = MediaSession(context, "SoPlay")
     private var standIn: AudioTrack? = null
     private var standRate = 0 // The music's rate the stand-in plays beside: 0 before the first is known
-    private var shown = ""
+    private var shown: Shown? = null
 
     /** What ties a notification to this session: with it, Android shows its media controls for what plays. */
     val token: MediaSession.Token get() = session.sessionToken
@@ -51,7 +56,7 @@ class Presence(context: Context, private val player: Player) {
         val playing = state == PlayState.PLAYING || state == PlayState.LOADING
         var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
         if (player.durationMs > 0) actions = actions or PlaybackState.ACTION_SEEK_TO
-        if (player.queued) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
+        if (player.has(1)) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
         if (player.hasPrevious()) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         session.setPlaybackState(
             PlaybackState.Builder()
@@ -70,15 +75,15 @@ class Presence(context: Context, private val player: Player) {
         )
         val meta = player.meta
         val picture = player.art
-        val key = meta + player.durationMs + (if (picture != null) "+cover" else "")
+        val key = Shown(meta, player.uri, player.durationMs, picture, picture?.generationId ?: 0)
         if (key != shown) { // Only for another track: it is what a headset or a car shows
             shown = key
             session.setMetadata(
                 MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, didl(meta, "dc:title"))
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, mediaTitle(meta, key.uri))
                     .putString(MediaMetadata.METADATA_KEY_ARTIST, didl(meta, "dc:creator"))
                     .putString(MediaMetadata.METADATA_KEY_ALBUM, didl(meta, "upnp:album"))
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, player.durationMs)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, key.duration)
                     .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, picture) // The media controls show it
                     .build(),
             )
@@ -136,6 +141,17 @@ class Presence(context: Context, private val player: Player) {
         } catch (e: RuntimeException) { // Without it the music still plays; only the keys may go elsewhere.
             Log.w(TAG, "stand-in", e)
         }
+    }
+}
+
+/** A title for notifications and other media controllers. For untitled streams, publish only the host. */
+internal fun mediaTitle(meta: String, uri: String): String? {
+    didl(meta, "dc:title")?.let { return it }
+    val stream = streamUrl(uri) ?: return null
+    return try {
+        URI(stream).host
+    } catch (_: URISyntaxException) {
+        null
     }
 }
 

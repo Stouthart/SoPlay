@@ -104,9 +104,9 @@ class Queue {
      * Puts [added] at place [at], or at the end for 0 or a place past it; the place the first one took. The track
      * that plays keeps playing: its place moves along when the new ones come before it. None of them, and 0, where
      * the queue would hold more than it takes ([MAX_KEPT] tracks, [MAX_CHARS] of text), which is also the most it reads
-     * back.
+     * back. With shuffle on, [next] has them play right after the track they were put behind.
      */
-    fun add(added: List<Item>, at: Int): Int {
+    fun add(added: List<Item>, at: Int, next: Boolean = false): Int {
         val more = added.sumOf { it.chars }
         if (added.size > MAX_KEPT - items.size || more > MAX_CHARS - chars) return 0
         val first = if (at in 1..items.size) at else items.size + 1
@@ -115,7 +115,7 @@ class Queue {
         if (index >= first) index += added.size
         if (index == 0 && items.isNotEmpty()) index = 1
         version = revision()
-        if (shuffle && order.isNotEmpty()) mix(first, added.size) else reorder()
+        if (shuffle && order.isNotEmpty()) mix(first, added.size, next) else reorder()
         return first
     }
 
@@ -284,11 +284,13 @@ class Queue {
     }
 
     /** The draw after [count] tracks came in at place [first]: those it had keep their order, and the new ones go
-     * anywhere among those still to come. */
-    private fun mix(first: Int, count: Int) {
+     * anywhere among those still to come; [next], together behind the track at the place before. */
+    private fun mix(first: Int, count: Int, next: Boolean) {
         val drawn = order.mapTo(ArrayList(items.size)) { if (it >= first) it + count else it }
         val ahead = drawn.indexOf(index) + 1
-        for (place in first until first + count) drawn.add((ahead..drawn.size).random(), place)
+        val new = first until first + count
+        if (next) drawn.addAll(maxOf(ahead, drawn.indexOf(first - 1) + 1), new.toList())
+        else for (place in new) drawn.add((ahead..drawn.size).random(), place)
         order = drawn
     }
 

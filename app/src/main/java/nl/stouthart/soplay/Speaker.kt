@@ -190,7 +190,7 @@ class Speaker(private val context: Context, private val id: String, private val 
             val f = player.playing
             Reply.ok(
                 "Track" to player.track.toString(),
-                "TrackDuration" to clock(player.durationMs),
+                "TrackDuration" to clock(player.lengthMs()),
                 "TrackMetaData" to player.meta.ifEmpty { "NOT_IMPLEMENTED" },
                 "TrackURI" to player.uri,
                 "RelTime" to clock(player.positionMs),
@@ -220,15 +220,18 @@ class Speaker(private val context: Context, private val id: String, private val 
             "WriteStatus" to "NOT_IMPLEMENTED",
         )
         "GetTransportSettings" -> Reply.ok("PlayMode" to player.mode, "RecQualityMode" to "NOT_IMPLEMENTED")
-        // In a speaker's own names: a controller looks for X_DLNA_SeekTime before it offers to seek.
+        // In a speaker's own names: a controller looks for X_DLNA_SeekTime before it offers to seek. With nothing to
+        // play, as an empty queue, Set alone.
         "GetCurrentTransportActions" -> Reply.ok(
             "Actions" to buildString {
-                append("Set, Stop, Pause, Play")
+                append("Set")
+                val plays = playable(player.uri) != null
+                if (plays) append(", Stop, Pause, Play")
                 // A stream without an end can't be sought in. Stopped, no length is known: a queue's track has one.
-                val stopped = player.state == PlayState.STOPPED && player.queued && playable(player.uri) != null
-                if (player.durationMs > 0 || stopped) append(", X_DLNA_SeekTime")
+                val stopped = plays && player.state == PlayState.STOPPED && player.queued
+                if (player.lengthMs() > 0 || stopped) append(", X_DLNA_SeekTime")
                 if (player.has(1)) append(", Next")
-                if (player.queued) append(", Previous, X_DLNA_SeekTrackNr")
+                if (player.queued && player.tracks > 0) append(", Previous, X_DLNA_SeekTrackNr")
             },
         )
         else -> Reply.error(401)
@@ -240,7 +243,7 @@ class Speaker(private val context: Context, private val id: String, private val 
         "REL_TIME", "TIME_DELTA" -> {
             val by = millis(target.removePrefix("+").removePrefix("-"))
             // Stopped, the track isn't open and its length isn't known: any time is taken, for the next Play.
-            val end = if (player.state == PlayState.STOPPED) Long.MAX_VALUE else player.durationMs
+            val end = if (player.state == PlayState.STOPPED) Long.MAX_VALUE else player.lengthMs()
             val to = when {
                 by == null -> null
                 unit == "REL_TIME" -> by
@@ -263,8 +266,9 @@ class Speaker(private val context: Context, private val id: String, private val 
         if (uris.isEmpty()) return Reply.error(402)
         if (uris.any { playable(it) == null } || !shared(uris)) return Reply.error(714)
         var at = call.arg("DesiredFirstTrackNumberEnqueued")?.toIntOrNull() ?: 0
-        if (at == 0 && call.arg("EnqueueAsNext") == "1" && player.queued) at = player.track + 1
-        val first = player.add(uris.mapIndexed { i, uri -> Item(uri, metas.getOrElse(i) { "" }) }, at)
+        val next = call.arg("EnqueueAsNext") == "1"
+        if (at == 0 && next && player.queued) at = player.track + 1
+        val first = player.add(uris.mapIndexed { i, uri -> Item(uri, metas.getOrElse(i) { "" }) }, at, next)
         if (first == 0) return Reply.error(501) // More than the queue takes, or the room is going off: none went in
         val page = player.page(0, 1)
         return Reply.ok(

@@ -13,6 +13,7 @@ import android.util.TypedValue
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.GridView
@@ -299,8 +300,11 @@ class Row(val view: View) {
         meta.shown = under.isNotEmpty()
     }
 
-    /** The track that plays has its name in green. */
-    fun playing(on: Boolean) = title.setTextColor(view.context.getColor(if (on) R.color.success else R.color.text))
+    /** The track that plays has its name in green, and TalkBack says so. */
+    fun playing(on: Boolean) {
+        title.setTextColor(view.context.getColor(if (on) R.color.success else R.color.text))
+        view.stateDescription = if (on) view.context.getString(R.string.now_playing) else null
+    }
 }
 
 /** A list's rows, one card: [count] of them, each filled by [fill]. */
@@ -483,7 +487,7 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
         count(0)
         playAll(emptyList())
         empty.shown = true
-        bar.shown = false
+        bar.shown = action == 0 // While it loads the tabs stand already: the list comes under them
         tiles.shown = false
         list.shown = false
         emptyText.text = why
@@ -796,6 +800,12 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
                 p.soon { p.seek(to) }
             }
         })
+        seek.accessibilityDelegate = object : View.AccessibilityDelegate() { // The times, as Deck's, not a percentage
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.stateDescription = a.getString(R.string.position_of, at.text, length.text)
+            }
+        }
     }
 
     /** The media volume changed, or the device the music plays to: the output's line says it anew. */
@@ -904,7 +914,11 @@ class NowPage(a: MainActivity) : Page(a, R.layout.page_now, "now") {
     private fun output(p: Player) {
         val f = p.playing
         val dry = p.underruns
-        output.shown = f != null && (f.outputRate != 0 || dry > 0)
+        output.visibility = when {
+            f != null && (f.outputRate != 0 || dry > 0) -> View.VISIBLE
+            p.state == PlayState.LOADING -> View.INVISIBLE // Its room stays, so the controls do, for the next track's
+            else -> View.GONE
+        }
         if (f == null || !output.shown) return
         val line = SpannableStringBuilder()
         var device: String? = null
@@ -1048,9 +1062,10 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
         folder.text = chosen.name
         val library = a.app.library?.takeIf { it.folder == chosen }
         val scanning = a.app.scanning
-        found.shown = library != null || scanning
-        if (scanning) {
-            found.setText(R.string.scanning)
+        val reading = a.app.reading // Another folder was chosen
+        found.shown = library != null || scanning || reading
+        if (scanning || reading) {
+            found.setText(if (scanning) R.string.scanning else R.string.loading)
         } else if (library != null) {
             val res = a.resources
             found.text = a.getString(

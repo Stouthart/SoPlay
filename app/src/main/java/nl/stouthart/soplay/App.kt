@@ -82,7 +82,10 @@ class App : Application() {
         super.onCreate()
         events.keep(File(filesDir, "followings")) // Before the room comes up: its first event goes to them
         covers = Covers(this)
-        player = Player(this, id) { if (!main.hasCallbacks(changed)) main.post(changed) }
+        player = Player(this, id) { ms ->
+            if (ms <= 0) main.removeCallbacks(changed)
+            if (!main.hasCallbacks(changed)) main.postDelayed(changed, ms)
+        }
         presence = Presence(this, player)
     }
 

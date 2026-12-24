@@ -2,7 +2,6 @@ package nl.stouthart.soplay
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -65,13 +64,9 @@ class Capped(context: Context, attrs: AttributeSet?) : FrameLayout(context, attr
         a.recycle()
     }
 
-    // The screen turned, and the page isn't made anew: the width is read again.
-    override fun onConfigurationChanged(c: Configuration) {
-        super.onConfigurationChanged(c)
-        if (widestId != 0) widest = resources.getDimensionPixelSize(widestId)
-    }
-
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        // Read again: the screen may have turned, also while another page was over this one.
+        if (widestId != 0) widest = resources.getDimensionPixelSize(widestId)
         val extra = maxOf(0, (MeasureSpec.getSize(widthSpec) - widest) / 2)
         if (extra != added) {
             added = extra
@@ -154,8 +149,6 @@ class Glass(context: Context, attrs: AttributeSet?) : LinearLayout(context, attr
     }
 }
 
-private const val LEAST_COVER_DP = 160
-
 /**
  * Now Playing's column: its first view, the cover, is a square as large as what the rest leaves room for, the column's
  * width at most, and the whole stands in the middle of the room, the cover right over the track's name.
@@ -165,9 +158,10 @@ class Fit(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs)
         val cover = getChildAt(0).layoutParams
         cover.height = 0
         super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)) // What the rest takes
+        if (MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) return // The scroll view measures the controls first
         val wide = measuredWidth - paddingLeft - paddingRight
         val room = MeasureSpec.getSize(heightSpec) - measuredHeight
-        cover.height = minOf(wide, maxOf(room, (LEAST_COVER_DP * resources.displayMetrics.density).toInt()))
+        cover.height = minOf(wide, maxOf(room, 0)) // In a short window it gives way to the controls
         super.onMeasure(widthSpec, heightSpec)
     }
 }

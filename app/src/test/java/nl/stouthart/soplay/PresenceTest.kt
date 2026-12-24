@@ -1,10 +1,18 @@
 package nl.stouthart.soplay
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PresenceTest {
+    @Test
+    fun anUntitledStreamDoesNotShowItsCredentialsInMediaControls() {
+        assertEquals("music.example", mediaTitle("", "https://user:test@music.example/private-token?token=private#part"))
+        assertEquals("station.example", mediaTitle("", "x-rincon-mp3radio://station.example/?token=private"))
+        assertEquals("Station", mediaTitle("<dc:title>Station</dc:title>", "https://station.example/live?token=private"))
+    }
+
     @Test
     fun musicAtAnotherRateStartsTheStandInAnew() {
         assertTrue(restartsStandIn(playing = true, started = true, rate = 48000, was = 44100))

@@ -40,6 +40,7 @@ private const val KEPT_FORMAT = 4 // That file: this number first, so another ma
 // track, 2 no draw, 3 no number its place's file goes by
 private const val SKIP_BEFORE_SEEK_BLOCKS = 40
 private const val SKIP_BEFORE_SEEK_MS = 400.0 // The first of a track read and dropped before it is sought to a kept place
+private const val CLEARED_MS = 300L // From a clear to the app's word of it, where nothing plays by then
 private const val RESUME_MIN_MS = 3000L // A place nearer the start than this isn't kept: the track starts over
 private const val RESTART_S = 5 // Past this, Previous goes back to the track's start, as SoDeck's does
 private const val KEEP_AFTER_MS = 1000L // A change is written this long after it, with those that came meanwhile
@@ -88,7 +89,7 @@ fun playMode(shuffle: Boolean, repeat: String) = when {
  * the file; Android's decoders turn them into sound, and that goes to the output unchanged, at the track's rate and
  * in its depth: 16-bit as it is, deeper as packed 24-bit.
  */
-class Player(private val context: Context, id: String, private val tell: () -> Unit) {
+class Player(private val context: Context, id: String, private val tell: (Long) -> Unit) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val lock = Any()
     private var worker: Worker? = null
@@ -149,7 +150,12 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     private var restUri = ""
     private var restMs = 0L
 
-    private fun changed() = tell()
+    /** Tells the app of a change: at once, but not that nothing plays just after a clear. A controller that plays
+     * something else empties the queue first, and the screen and the media controls would go and come back. */
+    private fun changed() = tell(if (state == PlayState.STOPPED) clearedAt + CLEARED_MS - SystemClock.elapsedRealtime() else 0)
+
+    @Volatile
+    private var clearedAt = -CLEARED_MS
 
     /** What is set to play, or the queue, changed: written a moment from now, with what changes meanwhile. */
     private fun keep() {
@@ -216,7 +222,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         try {
             val where = synchronized(lock) {
                 if (state != PlayState.PLAYING) return
-                val where = place(keptNumber).also(::leave)
+                val where = place(keptNumber) // The settings aside (leave): the next start keeps it from this
                 if (unwritten()) return // Not of the queue on the storage: it goes with that one's write, due
                 where
             }
@@ -424,8 +430,10 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         val url = if (own) uri else didlCover(meta)
         if (url == artUrl) return
         artUrl = url
-        art = null
-        artSmall = null
+        if (!own) { // The device's own is there in a moment: until then the one before stays, mostly the same album's
+            art = null
+            artSmall = null
+        }
         covers.queue.clear() // Only the current request may wait behind the one already running.
         if (url == null) return
         covers.execute {
@@ -433,7 +441,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             val picture = if (own) localCover(context, url, COVER_SIDE) else cover(url) { synchronized(lock) { artUrl == url } }
             val small = picture?.let(::thumbnail)
             val current = synchronized(lock) { (artUrl == url).also { if (it) { art = picture; artSmall = small } } }
-            if (current && picture != null) changed()
+            if (current && (own || picture != null)) changed()
         }
     }
 
@@ -465,7 +473,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             }
             failure = null
             if (w != null) {
-                w.resume()
+                w.goOn()
             } else {
                 state = PlayState.LOADING
                 // The place kept for this track, once; else where a long one was left.
@@ -600,9 +608,11 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             if (!queued || (if (by == 0) place !in 1..queue.size else queue.step(by) == 0)) return false
             worker != null && state != PlayState.PAUSED
         }
+        val paused = state == PlayState.PAUSED
         halt() // First: a track that ends meanwhile would move the queue on
         synchronized(lock) {
             if (by == 0) queue.jump(place) else queue.move(by)
+            if (paused) state = PlayState.PAUSED // Its media controls stay
             sync()
         }
         keep()
@@ -623,8 +633,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
     }
 
     /** Adds to the queue at place [at] (0: its end); the place the first one took, 0 for more than the queue takes. */
-    fun add(items: List<Item>, at: Int): Int = inTurn {
-        synchronized(lock) { queue.add(items, at).also { sync() } }.also {
+    fun add(items: List<Item>, at: Int, next: Boolean = false): Int = inTurn {
+        synchronized(lock) { queue.add(items, at, next).also { sync() } }.also {
             keep()
             changed()
         }
@@ -656,6 +666,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             queue.clear()
             sync()
         }
+        clearedAt = SystemClock.elapsedRealtime()
         keep()
         changed()
     }
@@ -753,7 +764,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private var latencyMs = 0L // From a sample handed over to the same sample heard
         @Volatile
         private var startMs = 0L // The time of the track's first sample here: 0, or where a seek landed
-        private var underBase = 0 // What the output's count stood at when this track's first samples came
+        private var underBase = 0 // The output's count as the track's own begins: less what the track had before it
         private var between = false // The track before has ended; this one's first samples aren't here yet
 
         /** What is heard of what was sent, in ms; under gate. Never ahead of it: the clock runs on in a stall. */
@@ -791,7 +802,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
             }
         }
 
-        fun resume() {
+        fun goOn() { // Not resume: Thread has a final one, and Android refuses a class that overrides it
             synchronized(gate) {
                 if (!paused || quit) return
                 paused = false
@@ -816,10 +827,12 @@ class Player(private val context: Context, id: String, private val tell: () -> U
 
         /**
          * Reads again what the output runs at: it may have changed since the track began, as with the headphones'
-         * codec set to another rate. True when it has.
+         * codec set to another rate. True when it has. Not by a thread told to quit, as one a stop gave up waiting for:
+         * what it read would go to the track after it.
          */
         fun reread(): Boolean {
             synchronized(gate) {
+                if (quit) return false
                 val o = out ?: return false
                 val p = playing ?: return false
                 val rate = o.outputRate
@@ -973,10 +986,19 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     }
                 }
                 if (!quit) drain()
-            } catch (e: Exception) {
+            } catch (e: Throwable) { // OutOfMemoryError too: a broken file can ask Android's parser for any amount
                 if (!quit) {
                     Log.w(TAG, "playing", e) // The reason as it is: it may name the server, which is what tells why
-                    synchronized(lock) { if (worker === this) failure = failureOf(e, url) }
+                    synchronized(lock) {
+                        if (worker === this) {
+                            failure = failureOf(e, url)
+                            val at = positionMs() // Where it broke off: the next Play goes on from there
+                            if (at >= RESUME_MIN_MS) {
+                                restUri = uri
+                                restMs = at
+                            }
+                        }
+                    }
                 }
             } finally {
                 release()
@@ -985,12 +1007,6 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 // stopped.
                 val stopped = synchronized(lock) {
                     if (worker !== this) return@synchronized false
-                    synchronized(gate) {
-                        if (failed && pendingPositionMs >= RESUME_MIN_MS) {
-                            restUri = uri
-                            restMs = pendingPositionMs
-                        }
-                    }
                     worker = null
                     sync() // The queue's end has put it back at its first track
                     abandonFocus()
@@ -1357,7 +1373,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
         private fun waitWhilePaused(): Boolean {
             synchronized(gate) {
                 if (!paused || quit || seekTo >= 0) return false
-                gate.wait(500)
+                gate.wait() // A resume, a seek and the end tell it
                 return true
             }
         }
@@ -1409,8 +1425,9 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 writtenBytes = 0
                 ranMs = 0
                 between = false
-                underBase = o.underruns // An output kept from the track before counts on: this track's are from here
-                this@Player.underruns = 0
+                // An output kept from the track before counts on: this track's are from here. One opened anew for the
+                // same track (revive) goes on from its count: a change of track has set that to 0 (following, halt).
+                underBase = o.underruns - this@Player.underruns
                 if (!paused) {
                     o.start() // Nothing new to one that plays on; one a seek has halted meanwhile starts again
                     since = SystemClock.elapsedRealtime()
@@ -1450,6 +1467,7 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 if (waitWhilePaused()) continue
                 val o = out ?: return // Let go of (revive): the next samples open another
                 val n = o.write(data, offset, left)
+                if (quit) return // Told to quit while it wrote: nothing of it is told any more (reread, dried)
                 if (n == Output.DEAD && revive()) return
                 if (n < 0) throw IllegalStateException("write $n")
                 if (n == 0) sleep(10) // Paused in between: the wait above takes over
@@ -1457,10 +1475,8 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                 left -= n
                 synchronized(gate) { writtenBytes += n }
                 val dry = o.underruns - underBase
-                if (dry != this@Player.underruns && dry > 0) { // Shown on the screen, once for each time
-                    this@Player.underruns = dry
-                    changed()
-                }
+                // Shown on the screen, once for each time
+                if (dry != this@Player.underruns && dry > 0 && dried(dry)) changed()
                 // The output's rate, as the headphones' codec set to another rate mid-track: the rate alone, a number
                 // Android keeps in this process; the full read (reread), which asks the audio server whether the
                 // output is still direct, only where it moved. Shown here and told to a controller at once.
@@ -1470,6 +1486,14 @@ class Player(private val context: Context, id: String, private val tell: () -> U
                     if (o.outputRate != this@Player.playing?.outputRate && reread()) changed()
                 }
             }
+        }
+
+        /**
+         * [dry] as the track's count of underruns, where this thread still plays it: not one a stop gave up waiting
+         * for (quit), whose count would go to the track after it. False where it doesn't.
+         */
+        private fun dried(dry: Int): Boolean = synchronized(lock) {
+            (worker === this).also { if (it) this@Player.underruns = dry }
         }
 
         /**
@@ -1806,6 +1830,8 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
     private var ended = false // The fetch reached the file's end
     private var failed: IOException? = null
     private var turn = 0 // Counts the fetches: one a seek has replaced sees it and stops
+    @Volatile
+    private var wav = false // It began with a possible WAV signature: don't splice a live restart onto it
     private var fetching = false
     private var connection: HttpURLConnection? = null
     private var closed = false
@@ -1833,6 +1859,7 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
         var stream: InputStream? = null
         var own: HttpURLConnection? = null
         val chunk = ByteArray(16 * 1024)
+        val signature = ByteArray(4)
         try {
             while (true) {
                 try {
@@ -1857,6 +1884,8 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
                         // neither tells, as it plays now, its start doesn't come again: on from what it sends.
                         val anew = code == HttpURLConnection.HTTP_OK && place > 0
                         val whole = anew && (length >= 0 || synchronized(lock) { size >= 0 })
+                        // Not a WAV stream's: its samples go on cut at the wrong byte, which is noise as loud as it gets.
+                        if (anew && !whole && wav) throw IOException("WAV stream from its start again")
                         val total = streamSize(code, c.getHeaderField("Content-Range"), length, if (anew) 0 else place)
                         synchronized(lock) {
                             if (mine != turn || closed) return
@@ -1877,6 +1906,13 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
                             ended = true
                             lock.notifyAll()
                             return
+                        }
+                        if (from == 0L && place < signature.size && n > 0) {
+                            val seen = place.toInt()
+                            val added = minOf(n, signature.size - seen)
+                            chunk.copyInto(signature, seen, 0, added)
+                            val prefix = String(signature, 0, seen + added, Charsets.US_ASCII)
+                            wav = "RIFF".startsWith(prefix) || "RF64".startsWith(prefix)
                         }
                         var put = 0
                         while (put < n) {

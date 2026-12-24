@@ -34,7 +34,8 @@
             android:id="@+id/ask_close"
             style="@style/Icon.Flat"
             android:contentDescription="@string/close"
-            android:src="@drawable/ic_close" />
+            android:src="@drawable/ic_close"
+            android:tint="@color/text2" />
     </LinearLayout>
 
     <TextView

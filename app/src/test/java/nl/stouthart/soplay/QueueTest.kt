@@ -300,6 +300,21 @@ class QueueTest {
         assertEquals(1, q.index)
     }
 
+    /** Where a track goes is drawn: a few tries. */
+    @Test
+    fun tracksToPlayNextDoSoWithShuffleOn() = repeat(20) {
+        val q = filled(10)
+        q.shuffle = true
+        repeat(3) { q.advance() }
+        q.add(items("a", "b"), q.index + 1, next = true)
+        q.add(items("c"), q.index + 3, next = true) // The rest of a long list
+        val next = List(3) {
+            q.advance()
+            q.current?.uri
+        }
+        assertEquals(items("a", "b", "c").map { it.uri }, next)
+    }
+
     @Test
     fun checkingTheEndDoesNotAdvanceTheQueue() {
         val q = filled(2)

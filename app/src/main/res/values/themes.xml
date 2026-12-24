@@ -17,7 +17,8 @@
         <!-- A long list's handle, to drag through it by: Android's own, in the app's colors. -->
         <item name="android:fastScrollStyle">@android:style/Widget.Material.FastScroll</item>
         <item name="android:fastScrollThumbDrawable">@drawable/fast_thumb</item>
-        <item name="android:fastScrollTrackDrawable">@android:color/transparent</item>
+        <!-- None, not a transparent one: with a track the list's right 48dp is the handle's from top to foot, also unseen. -->
+        <item name="android:fastScrollTrackDrawable">@null</item>
     </style>
 
     <!-- A question over the page, as Deck's: a card in the middle of the screen, the page dimmed around it. -->
@@ -90,7 +91,7 @@
         <item name="android:gravity">center</item>
         <item name="android:maxLines">1</item>
         <item name="android:paddingBottom">4dp</item>
-        <item name="android:paddingHorizontal">10dp</item>
+        <item name="android:paddingHorizontal">8dp</item> <!-- 16dp between names -->
         <item name="android:textColor">@color/text</item>
         <item name="android:textSize">14sp</item>
     </style>

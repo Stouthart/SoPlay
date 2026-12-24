@@ -37,8 +37,8 @@ android {
         applicationId = "nl.stouthart.soplay"
         minSdk = 34 // Android 14
         targetSdk = 37
-        versionCode = 13
-        versionName = "3.3"
+        versionCode = 14
+        versionName = "3.4"
     }
 
     sourceSets {
@@ -80,6 +80,12 @@ android {
         // The native library deflated, unpacked at install: stored, it's aligned to 16 KB pages, which pads the APK.
         jniLibs {
             useLegacyPackaging = true
+        }
+    }
+
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true // Android's classes without a stand-in in src/test/java/android do nothing.
         }
     }
 
