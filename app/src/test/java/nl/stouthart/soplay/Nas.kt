@@ -13,6 +13,10 @@ const val RATE = 44_100
 
 /** A music server on this computer, whose tracks are silence of the length [put] gives them. */
 class Nas : AutoCloseable {
+    init {
+        hereAllowed = true // Its server runs here
+    }
+
     /** Its answers break off after so many ms of music; 0: at once; -1: never. */
     @Volatile
     var breaksOffAt = -1

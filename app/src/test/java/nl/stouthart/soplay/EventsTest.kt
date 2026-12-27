@@ -15,6 +15,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class EventsTest {
+    init {
+        hereAllowed = true // This class's own servers run here
+    }
+
     private val transport = "/MediaRenderer/AVTransport/Event"
     private val rendering = "/MediaRenderer/RenderingControl/Event"
     private val loopback = InetAddress.getByName("127.0.0.1")

@@ -1,8 +1,19 @@
-<!-- 3.4 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 3.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 3.5 - December 2026
+
+- **The Resync delay only where it's needed:** over Bluetooth it plays at each start, as before; elsewhere, as on a USB DAC, only where the music goes to another output or at another rate, and where Android can't tell where it goes. A pause and Play, or a seek, on a DAC is heard at once. A silence cut short, as where Android lets go of the stream meanwhile, plays again in full at the next start.
+- **The queue stays readable for every controller:** a track's description that isn't whole XML, as one with a bare `&`, or that writes its tags in a form the queue's listing doesn't know, is left out of what a controller reads of the queue. The track stays, with its address.
+- **Safer as a room:** a caller has eight commands under way at most, the room 32, so one can't keep the others out; the device itself is never fetched, by any name or number, nor where a server's move would lead there. A server whose name starts with `127.`, as `127.radio.example`, plays as any other.
+- **Quicker answers while it plays:** a controller's read of the queue is put together without holding up the player, and adding tracks answers with the queue's new size at once.
+- **A DAC by its own name:** `Cayin RU7`, not `USB-Audio - Cayin RU7 Playback`, on Now Playing and in SoDeck.
+- **A stream without a title** shows its server's name on Now Playing and in the mini player, as it did in the media controls, not its full address.
+
+Upgrading from 3.4: nothing to do.
 
 ## 3.4 - December 2026
 

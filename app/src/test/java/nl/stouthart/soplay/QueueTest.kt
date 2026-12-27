@@ -13,6 +13,7 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
+import javax.xml.parsers.DocumentBuilderFactory
 
 class QueueTest {
     private fun items(vararg names: String) = names.map { Item("http://nas/$it.flac", "") }
@@ -374,6 +375,39 @@ class QueueTest {
         val (next, rest) = q.page(n, 100)
         assertEquals(2, rest)
         assertTrue("id=\"Q:0/7\"" in next && "id=\"Q:0/8\"" in next)
+    }
+
+    @Test
+    fun aDescriptionThatWouldGarbleTheListingIsLeftOut() {
+        val container = "<DIDL-Lite><item><container id=\"x\"><dc:title>nested row</dc:title></container></item></DIDL-Lite>"
+        val unclosed = "<DIDL-Lite><item><dc:title>unclosed</item></DIDL-Lite>"
+        val ampersand = "<DIDL-Lite><item><dc:title>Folk & Rock</dc:title></item></DIDL-Lite>"
+        val fine = "<DIDL-Lite><item id='a>b'><dc:title>fine</dc:title><upnp:albumArtURI dlna:profileID=\"JPEG_TN\">" +
+            "http://x/a.jpg?a=1&amp;b=2</upnp:albumArtURI><res protocolInfo=\"http-get:*:*:*\" a='x>y'>" +
+            "http://nas/4.flac</res></item ></DIDL-Lite>"
+        val notes = "<DIDL-Lite><item><dc:description><![CDATA[An example: <res>]]></dc:description></item></DIDL-Lite>"
+        val q = Queue()
+        q.add(listOf(container, unclosed, ampersand, fine, notes).mapIndexed { i, meta -> Item("http://nas/${i + 1}.flac", meta) }, 0)
+        val (all, count) = q.page(0, 0)
+        val xml = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(all.byteInputStream())
+        assertEquals(5, count)
+        assertEquals(5, xml.getElementsByTagName("item").length)
+        assertEquals(1, xml.getElementsByTagName("dc:title").length)
+        assertEquals("fine", xml.getElementsByTagName("dc:title").item(0).textContent)
+        assertEquals(5, xml.getElementsByTagName("res").length)
+        assertEquals("An example: <res>", xml.getElementsByTagName("dc:description").item(0).textContent)
+    }
+
+    @Test
+    fun browsingTheSnapshotKeepsTheOldRowsAndPlaces() {
+        val q = filled(3)
+        val render = q.paging(1, 2)
+        q.remove(1)
+        val (didl, count) = render()
+        assertEquals(2, count)
+        assertTrue(didl, "id=\"Q:0/2\"" in didl && "http://nas/t2.flac" in didl)
+        assertTrue(didl, "id=\"Q:0/3\"" in didl && "http://nas/t3.flac" in didl)
     }
 
     /** A track's description that holds another track, or a document of its own, is left out: its address stays. */

@@ -9,8 +9,8 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.util.Log
-import java.net.URI
-import java.net.URISyntaxException
+import java.net.MalformedURLException
+import java.net.URL
 
 /**
  * What makes Android see SoPlay as the app that plays, so the play and pause keys come here: a headset's buttons, and
@@ -148,9 +148,10 @@ class Presence(context: Context, private val player: Player) {
 internal fun mediaTitle(meta: String, uri: String): String? {
     didl(meta, "dc:title")?.let { return it }
     val stream = streamUrl(uri) ?: return null
+    // Read as playback reads it (URL): URI refuses a name such as radio_station.local, and the full address would show.
     return try {
-        URI(stream).host
-    } catch (_: URISyntaxException) {
+        URL(stream).host.takeIf { it.isNotEmpty() }
+    } catch (_: MalformedURLException) {
         null
     }
 }

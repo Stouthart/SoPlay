@@ -21,6 +21,10 @@ import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.concurrent.thread
 
 class FailureTest {
+    init {
+        hereAllowed = true // This class's own servers run here
+    }
+
     private val deck = "https://192.168.8.2:8788/file?u=x&s=y"
 
     private fun kind(error: Throwable, url: String = deck) = failureOf(error, url).kind

@@ -72,8 +72,8 @@ internal fun detail(item: Item): String {
 /** The artist and the album a description names, as "Artist · Album"; "" where it names neither. */
 fun by(meta: String) = listOfNotNull(didl(meta, "dc:creator"), didl(meta, "upnp:album")).joinToString(" · ")
 
-/** The track's name: its title, or its address where its description has none. */
-fun Player.title() = didl(meta, "dc:title") ?: uri
+/** The track's name: its title; a stream without one, its server's name, as the media controls show it. */
+fun Player.title() = mediaTitle(meta, uri) ?: uri
 
 fun Player.by() = by(meta)
 
@@ -1048,8 +1048,8 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
         room.getChildAt(1).setOnClickListener { if (room.chosen != 1 || !a.app.networkAllowed) a.roomOn() }
         // How much of a track on the network is fetched ahead of what plays: a new choice counts from the next track on.
         numbers(R.id.read_ahead, ReadAhead) { if (it < 1024) a.getString(R.string.kb, it) else a.getString(R.string.mb, it / 1024) }
-        // How much silence the output plays before the sound at each start of its stream (Resync delay): from the next
-        // start on.
+        // How much silence the output plays before the sound where its device has to lock onto the stream (Resync delay):
+        // from the next start on.
         numbers(R.id.resync_delay, ResyncDelay) { a.getString(R.string.ms, it) }
         mediaControls()
         // Off, or how far Now Playing's two skip buttons go: from its next opening on.

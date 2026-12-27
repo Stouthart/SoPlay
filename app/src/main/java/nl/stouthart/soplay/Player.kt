@@ -21,6 +21,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.MalformedURLException
 import java.net.URL
 import java.nio.ByteBuffer
@@ -64,6 +65,7 @@ class Playing(val codec: String, val rate: Int, val bits: Int, val channels: Int
 
 /** Part of the queue as DIDL-Lite, how many tracks that is, the queue's size, and its version. */
 class QueuePage(val didl: String, val returned: Int, val total: Int, val version: Int)
+internal data class QueueAdd(val first: Int, val total: Int, val version: Int)
 
 enum class PlayState(val upnp: String) {
     STOPPED("STOPPED"),
@@ -93,6 +95,9 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
     private val audio = context.getSystemService(AudioManager::class.java)
     private val lock = Any()
     private var worker: Worker? = null
+
+    @Volatile
+    private var lastStream: ResyncStream? = null
     private val queue = Queue() // Under lock
     private val places = Places(context) // Where the long tracks were left
     private val spare = Spare { close -> keeper.schedule(close, SPARE_MS, TimeUnit.MILLISECONDS) }
@@ -632,9 +637,14 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
         if (start) seekNow(0) else jumpNow(0, -1)
     }
 
-    /** Adds to the queue at place [at] (0: its end); the place the first one took, 0 for more than the queue takes. */
-    fun add(items: List<Item>, at: Int, next: Boolean = false): Int = inTurn {
-        synchronized(lock) { queue.add(items, at, next).also { sync() } }.also {
+    /** Adds to the queue at place [at] (0: its end): the place the first one took (0 for more than the queue takes), and
+     * the queue's size and version after it, read in the same turn. */
+    internal fun add(items: List<Item>, at: Int, next: Boolean = false): QueueAdd = inTurn {
+        synchronized(lock) {
+            val first = queue.add(items, at, next)
+            sync()
+            QueueAdd(first, queue.size, queue.version)
+        }.also {
             keep()
             changed()
         }
@@ -683,9 +693,10 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
      * A page of the queue: places [from]+1 on, [count] of them (all for 0), or fewer where long descriptions would
      * make the answer too large (Queue.page).
      */
-    fun page(from: Int, count: Int): QueuePage = synchronized(lock) {
-        val (text, n) = queue.page(from, count)
-        QueuePage(text, n, queue.size, queue.version)
+    fun page(from: Int, count: Int): QueuePage {
+        val (render, total, version) = synchronized(lock) { Triple(queue.paging(from, count), queue.size, queue.version) }
+        val (text, n) = render()
+        return QueuePage(text, n, total, version)
     }
 
     /** Sonos's names for shuffle and repeat together. */
@@ -1324,15 +1335,17 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
                 open()
             } else if (restart) {
                 restart = false
-                var lead = 0
+                var lead: Lead? = null
+                val route = audio.outputRoute()
                 synchronized(gate) {
                     baseMs = startMs
-                    if (!quit && seekTo < 0 && out != null && !paused && since == 0L) {
-                        out!!.start()
+                    val o = out
+                    if (!quit && seekTo < 0 && o != null && !paused && since == 0L) {
+                        o.start()
                         since = SystemClock.elapsedRealtime()
                         reread() // The headphones' codec may have changed while the output was halted.
-                        lead = ResyncDelay.get(context)
-                        baseMs = startMs - lead
+                        lead = resync(o, route)
+                        baseMs = startMs - lead.ms
                     }
                     if (seekTo < 0) pendingPositionMs = -1
                 }
@@ -1397,16 +1410,23 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
             }
             if (quit) return
             var format = openedFor
+            var route: OutputRoute? = null
             if (o == null) {
-                format = OpenedFor(rate, bits, channels, outputDevices(audio))
-                o = spare.take(format)
-                    ?: Output.open(audio, rate, bits, channels) { quit }
-                    ?: if (quit) return else throw IllegalStateException("no output for $rate Hz, $bits-bit")
+                route = audio.outputRoute()
+                format = route?.let { OpenedFor(rate, bits, channels, it.devices) }
+                if (format == null) spare.close()
+                o = format?.let(spare::take)
+                if (o == null) {
+                    o = Output.open(audio, rate, bits, channels) { quit }
+                        ?: if (quit) return else throw IllegalStateException("no output for $rate Hz, $bits-bit")
+                    route = audio.outputRoute() // The route may have changed while Android freed a direct output.
+                    format = route?.let { OpenedFor(rate, bits, channels, it.devices) }
+                }
             }
             val name = if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) containerName(parser!!.parserName) else codecName(mime)
             // What reaches the output: a decoder that hands out 16-bit for a deeper source has cut it down already.
             val sound = Playing(name, rate, minOf(sourceBits, bits).coerceAtLeast(16), channels, o.outputRate, o.direct)
-            var lead = 0
+            var lead: Lead? = null
             synchronized(gate) {
                 out = o // Also when the thread was told to quit meanwhile: it still has to let go of it
                 openedFor = format
@@ -1432,9 +1452,9 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
                     o.start() // Nothing new to one that plays on; one a seek has halted meanwhile starts again
                     since = SystemClock.elapsedRealtime()
                     this@Player.state = PlayState.PLAYING
-                    if (!same) { // A stream that starts anew: its silence first, counted as played
-                        lead = ResyncDelay.get(context)
-                        baseMs = startMs - lead
+                    if (!same) { // A stream that starts anew: its silence first (resyncMs), counted as played
+                        lead = resync(o, route)
+                        baseMs = startMs - lead.ms
                     }
                 } else {
                     since = 0
@@ -1446,18 +1466,33 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
             silence(lead)
         }
 
-        /** [ms] of silence to the output, before the sound that follows; written like sound, so the counts hold. */
-        private fun silence(ms: Int) {
-            val total = silenceBytes(outRate, outChannels, outBits, ms)
-            if (total == 0) return
+        /** The Resync delay's silence for a stream that starts on [o], going where [route] says, and that stream. */
+        private fun resync(o: Output, route: OutputRoute?): Lead {
+            val rate = o.outputRate
+            val stream = if (route != null && rate > 0) ResyncStream(route, rate) else null
+            return Lead(resyncMs(ResyncDelay.get(context), stream, lastStream), stream)
+        }
+
+        /**
+         * [lead]'s silence to the output, before the sound that follows; written like sound, so the counts hold. Its
+         * stream is kept for the next once the silence is written whole: one let go of before that (revive), or the
+         * next, has it again.
+         */
+        private fun silence(lead: Lead?) {
+            lead ?: return
+            val o = out
             val frame = outChannels * (outBits / 8)
-            val most = zeros.capacity() / frame * frame // Whole frames
-            var left = total
+            val most = if (frame > 0) zeros.capacity() / frame * frame else 0 // Whole frames
+            var left = silenceBytes(outRate, outChannels, outBits, lead.ms)
+            // Forgotten as its silence starts, as the device may take the new stream before a write fails
+            if (left > 0) lastStream = null
             while (left > 0 && !quit && seekTo < 0 && out != null) {
                 val n = minOf(left, most)
                 write(zeros, 0, n)
                 left -= n
             }
+            // Whole: not cut short by a quit or a seek, nor by Android letting go of the stream
+            if (left <= 0 && out === o && !quit && seekTo < 0) lastStream = lead.stream
         }
 
         private fun write(data: ByteBuffer, from: Int, size: Int) {
@@ -1650,11 +1685,25 @@ object QuickSkip : Numbers("quick_skip_s", intArrayOf(0, 5, 10, 15, 30), 0)
 object ReadAhead : Numbers("read_ahead_kb", intArrayOf(512, 1024, 2048, 4096), 1024)
 
 /**
- * The Resync delay setting: how much digital silence the output plays ahead of the sound each time its stream starts
- * anew (a first track, a resume, a seek), in ms. Headphones and DACs need a moment to lock onto a new stream, and what
- * comes in that moment can crackle or be lost; with the silence in front, they lock unheard.
+ * The Resync delay setting: how much digital silence the output plays ahead of the sound where its stream starts anew
+ * and the device has to lock onto it (resyncMs), in ms. What comes in that moment can crackle or be lost; with the
+ * silence in front, it locks unheard.
  */
 object ResyncDelay : Numbers("silence_ms", intArrayOf(125, 250, 500, 1000), 250)
+
+internal data class ResyncStream(val route: OutputRoute, val rate: Int)
+
+/** A stream that starts anew: its silence first, in ms, and where it goes (resync, silence). */
+private class Lead(val ms: Int, val stream: ResyncStream?)
+
+/**
+ * The silence ahead of a stream's sound, of the Resync delay's [setting] ms. Over Bluetooth at each start (a first
+ * track, a resume, a seek): headphones lock onto every stream anew, as Android lets a paused one go. Elsewhere, as on a
+ * USB DAC, only where the [stream] goes to another output or at another rate than the one [before] it (null for none
+ * yet): a DAC locks anew only then. Where Android can't tell the output, always. None where it needs none.
+ */
+internal fun resyncMs(setting: Int, stream: ResyncStream?, before: ResyncStream?) =
+    if (stream == null || stream.route.bluetooth || stream != before) setting else 0
 
 /** The bytes of [ms] of silence for an output of [rate] Hz, [channels] and [bits] (16 or packed 24): whole frames. */
 internal fun silenceBytes(rate: Int, channels: Int, bits: Int, ms: Int): Int {
@@ -1674,6 +1723,24 @@ internal fun widen(from: ByteBuffer, offset: Int, length: Int, to: ByteBuffer) {
 /** The name SoPlay's requests go out under. */
 internal const val AGENT = "SoPlay/${BuildConfig.VERSION_NAME}"
 
+/** Whether a fetch follows a server's move from [from] to [to]: to https, or within http. */
+internal fun hop(from: URL, to: URL): Boolean = to.protocol == "https" || to.protocol == "http" && from.protocol == "http"
+
+/**
+ * Whether [url]'s server is this device itself, by any name or number (localhost., 2130706433, ::ffff:127.0.0.1, a
+ * name that resolves there, its own Wi-Fi address): its own services answer there, and neither a controller's
+ * address nor a server's move may reach them.
+ */
+internal fun here(url: URL): Boolean {
+    if (hereAllowed) return false
+    val all = try {
+        InetAddress.getAllByName(url.host)
+    } catch (e: IOException) {
+        return false // Not found: the fetch fails by itself
+    }
+    return all.any { it.isLoopbackAddress || it.isAnyLocalAddress || ownAddress(it) }
+}
+
 /**
  * The answer at [address], its redirects followed here, five at most: to https, or from http to http, never from https
  * down to http. Android's own following stops at one from http to https, as a station that has moved gives on its old
@@ -1684,6 +1751,7 @@ internal inline fun fetched(address: String, ready: (HttpURLConnection) -> Unit)
     var url = URL(address)
     var hops = 0
     while (true) {
+        if (here(url)) throw IOException("${url.host} is this device itself")
         val c = url.openConnection() as HttpURLConnection
         c.instanceFollowRedirects = false
         c.setRequestProperty("User-Agent", AGENT)
@@ -1695,7 +1763,7 @@ internal inline fun fetched(address: String, ready: (HttpURLConnection) -> Unit)
         } catch (e: MalformedURLException) {
             null
         }
-        if (next == null || next.protocol != "https" && (next.protocol != "http" || url.protocol != "http")) return c
+        if (next == null || !hop(url, next)) return c
         c.disconnect()
         url = next
     }

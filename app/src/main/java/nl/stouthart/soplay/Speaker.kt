@@ -268,14 +268,13 @@ class Speaker(private val context: Context, private val id: String, private val 
         var at = call.arg("DesiredFirstTrackNumberEnqueued")?.toIntOrNull() ?: 0
         val next = call.arg("EnqueueAsNext") == "1"
         if (at == 0 && next && player.queued) at = player.track + 1
-        val first = player.add(uris.mapIndexed { i, uri -> Item(uri, metas.getOrElse(i) { "" }) }, at, next)
+        val (first, total, version) = player.add(uris.mapIndexed { i, uri -> Item(uri, metas.getOrElse(i) { "" }) }, at, next)
         if (first == 0) return Reply.error(501) // More than the queue takes, or the room is going off: none went in
-        val page = player.page(0, 1)
         return Reply.ok(
             "FirstTrackNumberEnqueued" to first.toString(),
             "NumTracksAdded" to uris.size.toString(),
-            "NewQueueLength" to page.total.toString(),
-            "NewUpdateID" to page.version.toString(),
+            "NewQueueLength" to total.toString(),
+            "NewUpdateID" to version.toString(),
         )
     }
 

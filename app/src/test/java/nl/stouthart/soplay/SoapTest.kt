@@ -13,6 +13,10 @@ import java.net.ServerSocket
 import kotlin.concurrent.thread
 
 class SoapTest {
+    init {
+        hereAllowed = true // This class's own servers run here
+    }
+
     private val avt = "urn:schemas-upnp-org:service:AVTransport:1"
 
     @Test
@@ -53,6 +57,74 @@ class SoapTest {
         assertEquals("http://host/live.aac", streamUrl("aac://host/live.aac"))
         assertNull(streamUrl("x-file-cifs://nas/share/a.flac"))
         assertNull(streamUrl(""))
+    }
+
+    /** A controller can't make the device fetch from itself: its own services answer on these. */
+    @Test
+    fun noAddressOnThisDeviceItself() {
+        hereAllowed = false
+        try {
+            names()
+        } finally {
+            hereAllowed = true
+        }
+    }
+
+    private fun names() {
+        for (a in listOf("http://127.0.0.1:8080/admin", "http://localhost/x", "https://a.localhost/x", "http://[::1]:80/x",
+            "http://0.0.0.0/x", "x-rincon-mp3radio://localhost:9/live", "aac://127.0.0.2/live")) {
+            assertNull(a, streamUrl(a))
+        }
+        assertEquals("http://192.168.8.2:8080/file?u=a", streamUrl("http://192.168.8.2:8080/file?u=a"))
+        assertEquals("http://localhost.example.com/x", streamUrl("http://localhost.example.com/x"))
+        assertEquals("http://127.radio.example/x", streamUrl("http://127.radio.example/x"))
+        assertNull(streamUrl("http:///no-host"))
+    }
+
+    /** A server's move is followed to https or within http; one from elsewhere on to this device itself is not. */
+    @Test
+    fun movesFollowed() {
+        fun u(s: String) = java.net.URL(s)
+        assertTrue(hop(u("http://radio.example/a"), u("https://cdn.example/a")))
+        assertTrue(hop(u("http://radio.example/a"), u("http://cdn.example/a")))
+        assertFalse(hop(u("https://radio.example/a"), u("http://cdn.example/a")))
+    }
+
+    /** This device itself, by any name or number, is never fetched: not first, not after a server's move. */
+    @Test(timeout = 10_000)
+    fun thisDeviceIsNotFetchedByAnyName() {
+        hereAllowed = false
+        try {
+            fun u(s: String) = java.net.URL(s)
+            for (a in listOf("http://localhost./x", "http://2130706433/x", "http://127.1/x", "http://[::ffff:127.0.0.1]/x",
+                "http://[::1]/x", "http://0.0.0.0/x")) {
+                assertTrue(a, here(u(a)))
+            }
+            for (network in java.net.NetworkInterface.getNetworkInterfaces()) {
+                for (own in network.inetAddresses) {
+                    if (own is java.net.Inet4Address && !own.isLoopbackAddress) {
+                        assertTrue(here(u("http://${own.hostAddress}:8080/x")))
+                    }
+                }
+            }
+            assertFalse(here(u("http://192.0.2.1/x"))) // Another device
+            ServerSocket(0, 8, InetAddress.getLoopbackAddress()).use { s ->
+                assertThrows(IOException::class.java) { fetched("http://localhost.:${s.localPort}/x") {} }
+            }
+        } finally {
+            hereAllowed = true
+        }
+    }
+
+    /** One caller has [CALLER_COMMANDS] commands at a time, so a busy or hostile one can't take every slot. */
+    @Test
+    fun oneCallerCannotTakeEverySlot() {
+        val callers = Callers(8)
+        repeat(8) { assertTrue(callers.take("192.168.8.66")) }
+        assertFalse(callers.take("192.168.8.66"))
+        assertTrue(callers.take("192.168.8.2")) // Another still gets in
+        callers.give("192.168.8.66")
+        assertTrue(callers.take("192.168.8.66"))
     }
 
     @Test
@@ -171,6 +243,7 @@ class SoapTest {
         assertEquals("&amp;", unescape("&amp;amp;")) // Once: what was escaped twice stays escaped once
         assertEquals("AT&T; &unknown; &#zz; & alone", unescape("AT&T; &unknown; &#zz; & alone"))
         assertEquals("R&D & Rock & Roll", unescape("R&D &amp; Rock &amp; Roll"))
+        assertEquals("a&#0;b&#x0;", unescape("a&#0;b&#x0;")) // No NUL: it would cut a C string short
         assertEquals("x&#34;", escape(unescape("x&amp;#34;")).replace("&amp;", "&"))
     }
 

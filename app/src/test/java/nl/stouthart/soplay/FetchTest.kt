@@ -15,6 +15,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 class FetchTest {
+    init {
+        hereAllowed = true // This class's own servers run here
+    }
+
     /** A server here that hands each connection, and its request's lines, to [answer]. */
     private fun server(answer: (Socket, List<String>) -> Unit): ServerSocket {
         val s = ServerSocket(0, 8, InetAddress.getLoopbackAddress())

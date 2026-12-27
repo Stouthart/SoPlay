@@ -24,6 +24,27 @@ const val XML = "text/xml; charset=\"utf-8\""
 private const val MAX_HEAD = 16 * 1024
 private const val MAX_BODY = 256 * 1024
 private const val MAX_COMMANDS = 32 // At a time: a controller asks half a dozen things at once, per page that shows the room
+private const val CALLER_COMMANDS = 8 // Of those, one caller's: a busy or hostile device leaves the others room
+
+/** Commands under way per caller, [most] each at a time. */
+internal class Callers(private val most: Int) {
+    private val busy = HashMap<String, Int>()
+
+    /** One of [caller]'s, if it has one left. */
+    @Synchronized
+    fun take(caller: String): Boolean {
+        val n = busy[caller] ?: 0
+        if (n >= most) return false
+        busy[caller] = n + 1
+        return true
+    }
+
+    @Synchronized
+    fun give(caller: String) {
+        val n = (busy[caller] ?: 1) - 1
+        if (n > 0) busy[caller] = n else busy.remove(caller)
+    }
+}
 private const val COMMAND_SECONDS = 10L // For one command, from its first byte to its answer
 
 /**
@@ -86,7 +107,7 @@ fun unescape(s: String): String {
             name.startsWith("#") -> name.substring(1).toIntOrNull()
             else -> null
         }
-        if (char != null && Character.isValidCodePoint(char)) {
+        if (char != null && char != 0 && Character.isValidCodePoint(char)) { // No NUL: it would cut a C string short
             out.appendCodePoint(char)
             i = end + 1
         } else {
@@ -118,9 +139,28 @@ fun streamUrl(uri: String): String? {
     for (scheme in arrayOf("x-rincon-mp3radio://", "aac://")) {
         if (!uri.startsWith(scheme)) continue
         val rest = uri.substring(scheme.length)
-        return if (rest.startsWith("http://") || rest.startsWith("https://")) rest else "http://$rest"
+        return (if (rest.startsWith("http://") || rest.startsWith("https://")) rest else "http://$rest").takeUnless(::loopback)
     }
-    return uri.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    return uri.takeIf { (it.startsWith("http://") || it.startsWith("https://")) && !loopback(it) }
+}
+
+/** Set by tests alone, whose own servers run on the computer itself; never in the app. */
+@Volatile
+internal var hereAllowed = false
+
+/**
+ * An address that names this device itself: refused at once, so a controller hears it can't be played. Only the plain
+ * names; what an address leads to, by any name or number, is checked as it is fetched ([here]).
+ */
+fun loopback(url: String): Boolean {
+    if (hereAllowed) return false
+    val host = try {
+        java.net.URL(url).host
+    } catch (e: java.net.MalformedURLException) {
+        return true // Not one to fetch at all
+    }.lowercase().removePrefix("[").removeSuffix("]").removeSuffix(".")
+    return host.isEmpty() || host == "localhost" || host.endsWith(".localhost") || host == "::1" || host == "0.0.0.0" ||
+        (host.startsWith("127.") && host.all { it in '0'..'9' || it == '.' })
 }
 
 private val LOCAL_TRACK = Regex("""content://media/external/audio/media/\d+""")
@@ -230,7 +270,7 @@ internal fun addressed(host: String?) = host.isNullOrEmpty() || host.startsWith(
 
 /**
  * Answers commands on [PORT], one connection each, from the local network's other devices only ([outside]) and not to
- * this device's addresses that are [shut], [MAX_COMMANDS] at a time and each within [COMMAND_SECONDS]: a caller past either is hung up on, as
+ * this device's addresses that are [shut], [MAX_COMMANDS] at a time ([CALLER_COMMANDS] of one caller's) and each within [COMMAND_SECONDS]: a caller past either is hung up on, as
  * is one that asks for this device by a name ([addressed]). And a plain GET for a document ([page]: what a path has,
  * or null), and a controller's following of the room's [events]: those are told as the room comes up, and as it goes.
  */
@@ -244,6 +284,7 @@ class Server(
 
     private class Binding(val socket: ServerSocket) {
         val clients = ConcurrentHashMap.newKeySet<Socket>()
+        val callers = Callers(CALLER_COMMANDS)
         val commands = ThreadPoolExecutor(
             0, MAX_COMMANDS, 30, TimeUnit.SECONDS, SynchronousQueue(), // A thread a command, let go when idle
             { work -> Thread(work, "command") },
@@ -271,7 +312,8 @@ class Server(
                     if (!s.isClosed) Log.w(TAG, "accept command", e)
                     break
                 }
-                if (!outside(client.inetAddress, client.localAddress) || shut(client.localAddress)) {
+                val caller = client.inetAddress.hostAddress.orEmpty()
+                if (!outside(client.inetAddress, client.localAddress) || shut(client.localAddress) || !b.callers.take(caller)) {
                     client.close()
                     continue
                 }
@@ -289,10 +331,12 @@ class Server(
                             client.close() // stop() has shut down the deadline timer.
                         } finally {
                             b.clients.remove(client)
+                            b.callers.give(caller)
                         }
                     }
                 } catch (_: RejectedExecutionException) {
                     b.clients.remove(client)
+                    b.callers.give(caller)
                     client.close() // All command slots are in use, or the server is stopping.
                 }
             }
@@ -396,9 +440,9 @@ class Server(
 internal fun outside(remote: InetAddress, local: InetAddress, owned: (InetAddress) -> Boolean = ::ownAddress) =
     (remote.isSiteLocalAddress || remote.isLinkLocalAddress) && remote != local && !owned(remote)
 
-private fun ownAddress(address: InetAddress) = try {
+internal fun ownAddress(address: InetAddress) = try {
     NetworkInterface.getByInetAddress(address) != null
 } catch (e: SocketException) {
-    Log.w(TAG, "checking a room caller's address", e)
-    true // Don't admit a caller where the local addresses couldn't be checked.
+    Log.w(TAG, "checking a local address", e)
+    true // Don't admit a connection where the local addresses couldn't be checked.
 }
