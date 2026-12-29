@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.session.MediaSession
 import android.net.ConnectivityManager
@@ -96,7 +98,20 @@ class PlayerService : Service() {
     // Android's warning that sound may move to the phone's speaker. The pause takes its turn with other commands.
     // It stays paused until play.
     private val noisy = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) = app.player.outputGoing()
+        override fun onReceive(c: Context, i: Intent) = app.player.outputMoves()
+    }
+
+    // A device that music goes to as it comes, as a DAC plugged in or headphones that connect: paused too, not on at
+    // that device's volume. A device Android had already isn't one: those there as this starts are known first, as
+    // Android names them all once more as the callback is registered. Android letting go of the stream alone (the
+    // player's revive) plays on.
+    private val known = HashSet<Int>() // On the main thread
+    private val devices = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) {
+            var came = false
+            for (d in added) if (newOutput(known, d.id, d.type, d.isSink)) came = true
+            if (came) app.player.outputMoves()
+        }
     }
 
     // The volume, changed here or by the headphones, while the room is up: its controllers are told.
@@ -117,6 +132,9 @@ class PlayerService : Service() {
         // a track that fails at once, then finds a service Android has what it asks of.
         if (!foreground()) return
         registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), RECEIVER_NOT_EXPORTED)
+        val audio = getSystemService(AudioManager::class.java)
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).mapTo(known) { it.id }
+        audio.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper()))
         listening = true
         app.service = this
     }
@@ -215,7 +233,10 @@ class PlayerService : Service() {
     override fun onDestroy() {
         if (app.service === this) app.service = null
         if (serving) silent()
-        if (listening) unregisterReceiver(noisy)
+        if (listening) {
+            unregisterReceiver(noisy)
+            getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(devices)
+        }
         if (wake.isHeld) wake.release()
         app.listener?.run()
         super.onDestroy()
@@ -262,6 +283,33 @@ class PlayerService : Service() {
         return n.build()
     }
 }
+
+/**
+ * The kinds of device Android moves music to as they come: headphones, a DAC, a line out or a dock, Bluetooth
+ * headphones or speakers. Not one it doesn't, as a call's headset or a screen recording's.
+ */
+private val TAKES_MUSIC = setOf(
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_LINE_ANALOG,
+    AudioDeviceInfo.TYPE_LINE_DIGITAL,
+    AudioDeviceInfo.TYPE_AUX_LINE,
+    AudioDeviceInfo.TYPE_USB_DEVICE,
+    AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_DOCK,
+    AudioDeviceInfo.TYPE_DOCK_ANALOG,
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_HEARING_AID,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER,
+)
+
+/**
+ * Whether the device [id] that Android adds is a new output that music goes to: one of [type] that plays ([sink]), not
+ * among those [known], which it joins. A device plugged in anew has a new id.
+ */
+internal fun newOutput(known: MutableSet<Int>, id: Int, type: Int, sink: Boolean) =
+    known.add(id) && sink && type in TAKES_MUSIC
 
 /** What the notification shows: its title, and with the media controls the session and the cover (the same picture). */
 private data class Shown(val title: String, val session: MediaSession.Token? = null, val cover: Bitmap? = null)

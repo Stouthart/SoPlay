@@ -558,7 +558,7 @@ class LibraryPage(a: MainActivity) : Page(a, R.layout.page_library, "library") {
             2 -> R.drawable.glyph_library
             else -> R.drawable.glyph_playlist
         }
-        val counted = if (of == 1) R.plurals.album_count else R.plurals.track_count
+        val counted = if (of == 1) R.plurals.album_count else R.plurals.song_count
         rows.adapter = Rows(a, { names.size }) { i, row ->
             row.art.shown = true
             row.art.tag = null
@@ -1070,7 +1070,7 @@ class SettingsPage(a: MainActivity) : Page(a, R.layout.page_settings, "settings"
             val res = a.resources
             found.text = a.getString(
                 R.string.found,
-                res.getQuantityString(R.plurals.track_count, library.tracks, library.tracks),
+                res.getQuantityString(R.plurals.song_count, library.tracks, library.tracks),
                 res.getQuantityString(R.plurals.album_count, library.albums.size, library.albums.size),
             )
         }

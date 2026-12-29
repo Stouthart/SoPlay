@@ -16,9 +16,9 @@
         <item quantity="one">%1$,d album</item>
         <item quantity="other">%1$,d albums</item>
     </plurals>
-    <plurals name="track_count">
-        <item quantity="one">%1$,d track</item>
-        <item quantity="other">%1$,d tracks</item>
+    <plurals name="song_count">
+        <item quantity="one">%1$,d song</item>
+        <item quantity="other">%1$,d songs</item>
     </plurals>
     <string name="disc">Disc %1$d</string>
     <string name="loading">Loading…</string>
@@ -55,9 +55,10 @@
     <string name="format">%1$s %2$s %3$d-bit</string> <!-- FLAC 44.1 kHz 16-bit -->
     <string name="format_rated">%1$s %2$d kb/s %3$s</string> <!-- MP3 320 kb/s 44.1 kHz -->
     <string name="format_unrated">%1$s %2$s</string> <!-- AAC 44.1 kHz -->
-    <!-- What the output behind the stream runs at: the direct one, at the track's own rate; or Android's mixer, at
-         that same rate, or at its own, which shows in the warning color: the rate under the track's own says it
-         all. No promise beyond Android: a Bluetooth codec at another rate still resamples after it. -->
+    <!-- What the output behind the stream runs at: the direct one, at the track's own rate, with a lossless track
+         of up to 24 bits on it as it is (bit-perfect); else the output, at that same rate, or at its own, which
+         shows in the warning color: the rate under the track's own says it all. No promise beyond Android: a
+         Bluetooth codec at another rate still resamples after it. -->
     <string name="direct_at">Direct %1$s</string>
     <string name="output_at">Output %1$s</string>
     <string name="volume">Vol %1$d%%</string> <!-- Android's media volume, after the output's rate: "Vol 67%". -->
@@ -74,12 +75,12 @@
     <string name="failed_certificate_not_yet_valid">Certificate of %1$s isn\'t valid yet</string>
     <string name="failed_certificate_trust">Certificate of %1$s isn\'t trusted</string>
     <string name="failed_secure">No secure connection to %1$s</string>
-    <string name="failed_host_unknown">Can\'t find %1$s</string>
-    <string name="failed_host_unreachable">Can\'t connect to %1$s</string>
+    <string name="failed_host_unknown">Couldn\'t find %1$s</string>
+    <string name="failed_host_unreachable">Couldn\'t connect to %1$s</string>
     <string name="failed_host_silent">%1$s didn\'t answer</string>
     <string name="failed_host_status">%1$s answered %2$d</string>
-    <string name="failed_file_missing">The track is gone</string>
-    <string name="failed_file_unreadable">Can\'t read that track</string>
+    <string name="failed_file_missing">The song is gone</string>
+    <string name="failed_file_unreadable">Couldn\'t read that song</string>
 
     <!-- Settings. -->
     <string name="settings">Settings</string>
@@ -88,7 +89,7 @@
     <string name="choose_folder">Choose folder</string>
     <string name="rescan">Rescan</string>
     <string name="scanning">Scanning…</string>
-    <string name="found">%1$s · %2$s</string> <!-- 1,234 tracks · 98 albums -->
+    <string name="found">%1$s · %2$s</string> <!-- 1,234 songs · 98 albums -->
     <string name="sonos_room">Sonos room</string>
     <string name="off">Off</string>
     <string name="on">On</string>

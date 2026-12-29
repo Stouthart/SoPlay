@@ -176,17 +176,46 @@ class FetchTest {
     }
 
     /**
-     * A station has no size: its connection broken, it's fetched once more, from the place reached, and its server
-     * answers that as it answered the first, with what plays now. The station plays on from that.
+     * A station has no length: its connection broken after it played a while, it's asked for anew, without a place in
+     * it, which some stations' servers refuse (416), and its server answers that as it answered the first, with what
+     * plays now. The station plays on from that.
      */
     @Test(timeout = 10_000)
-    fun aStationPlaysOnAfterItsConnectionDrops() = dropped(file = false)
+    fun aStationPlaysOnAfterItsConnectionDrops() {
+        eligibleStation { dropped(file = false) }
+    }
+
+    @Test(timeout = 10_000)
+    fun aStationPlaysOnWhenItsServerClosesTheStreamNormally() {
+        eligibleStation { dropped(file = false, cleanEnd = true) }
+    }
+
+    private fun eligibleStation(work: () -> Unit) {
+        val before = stationRetryMs
+        stationRetryMs = 0 // As one that played long enough
+        try {
+            work()
+        } finally {
+            stationRetryMs = before
+        }
+    }
+
+    /** A station that breaks off before it played ten seconds, as with the network still gone, stops. */
+    @Test(timeout = 10_000)
+    fun aStationThatBreaksOffSoonStops() = dropped(file = false, soon = true)
 
     /** A file whose server tells its size only at the fetch after a break, and sends it whole: on from the place. */
     @Test(timeout = 10_000)
     fun aFileThatTellsItsSizeAtTheRetryPlaysOnFromItsPlace() = dropped(file = true)
 
-    private fun dropped(file: Boolean) {
+    @Test(timeout = 10_000)
+    fun aStandaloneFileWithAKnownByteLengthStillResumesByRange() =
+        dropped(file = true, standalone = true, lengthKnown = true)
+
+    private fun dropped(
+        file: Boolean, soon: Boolean = false, cleanEnd: Boolean = false,
+        standalone: Boolean = !file, lengthKnown: Boolean = false,
+    ) {
         val ranges = Collections.synchronizedList(ArrayList<String>())
         val read = CountDownLatch(1)
         server { it, request ->
@@ -196,27 +225,32 @@ class FetchTest {
             }
             val out = it.getOutputStream()
             val whole = file && n > 1
-            val length = if (whole) "Content-Length: 8000\r\n" else ""
+            val length = if (whole || lengthKnown) "Content-Length: 8000\r\n" else ""
             out.write("HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n${length}Connection: close\r\n\r\n".toByteArray())
             if (whole) out.write(ByteArray(4000) { 1 }) // From its start: what was read before
             out.write(ByteArray(4000) { n.toByte() })
             out.flush()
             if (n == 1) {
                 read.await(5, TimeUnit.SECONDS)
-                it.setSoLinger(true, 0) // A reset, as a network that drops it, not an end
+                if (!cleanEnd) it.setSoLinger(true, 0) // A reset, as a network that drops it, not an end
             } else if (!file) {
                 Thread.sleep(3_000)
             }
         }.use { station ->
-            val source = HttpSource("http://127.0.0.1:${station.localPort}/live", 64 * 1024)
+            val source = HttpSource("http://127.0.0.1:${station.localPort}/live", 64 * 1024) { standalone }
             try {
                 val buffer = ByteArray(4000)
                 var got = 0
                 while (got < 4000) got += source.read(buffer, got, 4000 - got).also { n -> assertTrue(n > 0) }
                 read.countDown()
+                if (soon) {
+                    assertThrows(IOException::class.java) { source.read(buffer, 0, 16) }
+                    assertEquals(listOf("whole"), ranges.toList())
+                    return@use
+                }
                 assertTrue(source.read(buffer, 0, 16) > 0)
                 assertEquals(2.toByte(), buffer[0]) // The second fetch's
-                assertEquals(listOf("whole", "Range: bytes=4000-"), ranges.toList())
+                assertEquals(listOf("whole", if (file) "Range: bytes=4000-" else "whole"), ranges.toList())
             } finally {
                 source.close()
             }

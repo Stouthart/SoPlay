@@ -204,9 +204,23 @@ class SoapTest {
         assertTrue(addressed("10.0.0.7"))
         assertTrue(addressed("[fe80::1%wlan0]:1400"))
         assertTrue(addressed(null))
-        assertFalse(addressed("phone.local:1400"))
         assertFalse(addressed("192.168.1.20.example.com"))
         assertFalse(addressed("localhost:1400"))
+    }
+
+    /** A name of the local network's own (mDNS), as soc-curl.sh's SONOS_IP may be: no web page has one. */
+    @Test
+    fun theRoomIsAskedByItsLocalName() {
+        assertTrue(addressed("phone.local:1400"))
+        assertTrue(addressed("Legion-Tab.local"))
+        assertTrue(addressed("a.b-2.LOCAL:1400"))
+        assertFalse(addressed("phone.example.com")) // A name of the internet's, as a page that points at this device
+        assertFalse(addressed("phone.local.example.com"))
+        assertFalse(addressed("local:1400"))
+        assertFalse(addressed(".local"))
+        assertFalse(addressed("phone.local:"))
+        assertFalse(addressed("phone_1.local"))
+        assertFalse(addressed("phone.local."))
     }
 
     @Test

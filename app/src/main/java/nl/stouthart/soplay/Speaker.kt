@@ -139,7 +139,11 @@ class Speaker(private val context: Context, private val id: String, private val 
                 }
             }
         }
-        "Play" -> if (player.play()) Reply.ok() else Reply.error(701) // Nothing to play
+        "Play" -> when {
+            player.play() -> Reply.ok()
+            playable(player.uri) == null -> Reply.error(701) // Nothing to play
+            else -> Reply.error(501) // Action failed: Android refused the audio, as another app holds it
+        }
         "Pause" -> {
             player.pause()
             Reply.ok()
@@ -198,9 +202,9 @@ class Speaker(private val context: Context, private val id: String, private val 
                 "RelCount" to "2147483647",
                 "AbsCount" to "2147483647",
                 // SoPlay's own, for a controller that shows what the screen here does: the track's rate, the rate
-                // its output runs at (0: Android doesn't tell), whether that is the direct output, how many times
-                // the output ran out of sound in this track, and the name Android has for what it plays to ("" for
-                // the phone's own speaker).
+                // its output runs at (0: Android doesn't tell), whether that is the direct output with the track on
+                // it bit-perfect, how many times the output ran out of sound in this track, and the name Android has
+                // for what it plays to ("" for the phone's own speaker).
                 "X_SourceRate" to (f?.rate ?: 0).toString(),
                 "X_OutputRate" to (f?.outputRate ?: 0).toString(),
                 "X_OutputDirect" to if (f?.direct == true) "1" else "0",

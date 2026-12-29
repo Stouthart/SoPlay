@@ -261,18 +261,22 @@ fun callOf(method: String, path: String, soapAction: String?, body: String, loca
 class Document(val bytes: ByteArray, val type: String)
 
 private val IPV4_HOST = Regex("""\d{1,3}(\.\d{1,3}){3}(:\d+)?""")
+private val LOCAL_HOST = Regex("""[a-z0-9-]+(\.[a-z0-9-]+)*\.local(:\d+)?""", RegexOption.IGNORE_CASE)
 
 /**
- * Whether a request's Host is an address, an IPv6 one in brackets: a web page that has a name of its own point at
- * this device (DNS rebinding) sends that name. None at all comes from no browser.
+ * Whether a request's Host is an address, an IPv6 one in brackets, or a name of the local network's own (mDNS), as
+ * phone.local: a web page that has a name of its own point at this device (DNS rebinding) sends that name, and no
+ * name of the internet ends in .local. None at all comes from no browser.
  */
-internal fun addressed(host: String?) = host.isNullOrEmpty() || host.startsWith("[") || IPV4_HOST.matches(host)
+internal fun addressed(host: String?) =
+    host.isNullOrEmpty() || host.startsWith("[") || IPV4_HOST.matches(host) || LOCAL_HOST.matches(host)
 
 /**
  * Answers commands on [PORT], one connection each, from the local network's other devices only ([outside]) and not to
- * this device's addresses that are [shut], [MAX_COMMANDS] at a time ([CALLER_COMMANDS] of one caller's) and each within [COMMAND_SECONDS]: a caller past either is hung up on, as
- * is one that asks for this device by a name ([addressed]). And a plain GET for a document ([page]: what a path has,
- * or null), and a controller's following of the room's [events]: those are told as the room comes up, and as it goes.
+ * this device's addresses that are [shut], [MAX_COMMANDS] at a time ([CALLER_COMMANDS] of one caller's) and each within
+ * [COMMAND_SECONDS]: a caller past either is hung up on, as is one that asks for this device by a name of the
+ * internet's ([addressed]). And a plain GET for a document ([page]: what a path has, or null), and a controller's
+ * following of the room's [events]: those are told as the room comes up, and as it goes.
  */
 class Server(
     private val shut: (InetAddress) -> Boolean,

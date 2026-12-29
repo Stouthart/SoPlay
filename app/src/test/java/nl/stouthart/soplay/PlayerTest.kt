@@ -58,6 +58,18 @@ class PlayerTest {
         assertTrue("Goes on at ${player.positionMs} ms, not $at", player.positionMs >= at)
     }
 
+    /** Stopped, a track taken out takes its place in it along: the same song after it starts at its beginning. */
+    @Test(timeout = 20_000)
+    fun aStoppedTrackTakenOutTakesItsPlaceAlong() {
+        queue(10_000, "same", "other", "same")
+        assertTrue(player.seek(4_500))
+        assertTrue(player.remove(2))
+        assertEquals(4_500L, player.positionMs)
+        assertTrue(player.remove(1))
+        assertEquals(1, player.tracks)
+        assertEquals(0L, player.positionMs)
+    }
+
     @Test(timeout = 20_000)
     fun aPausedTrackHearsWhatFollows() {
         queue(5_000, "a")

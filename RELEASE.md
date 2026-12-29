@@ -1,8 +1,21 @@
-<!-- 3.5 - Copyright (C) 2026 Stouthart. All rights reserved. -->
+<!-- 4.0 - Copyright (C) 2026 Stouthart. All rights reserved. -->
 
 # Release notes
 
 Highlights per version, newest first.
+
+## 4.0 - December 2026
+
+- **A new output pauses:** a DAC plugged in or headphones that connect while the music plays pause it, as unplugging them does, so it doesn't go on there at that device's volume. Android moving the stream to a direct output another app let go of plays on.
+- **Play at once on a DAC:** a Play after a pause, where no silence goes ahead of the sound, plays on with what the output holds, without reading the track again. A seek asked for during the pause plays from its place, with nothing of the old place first.
+- **Bit-perfect means bit-perfect:** `Direct` shows for a lossless track of up to 24 bits on the direct output, as it is. A lossy track, one of more than 24 bits, or a FLAC file that doesn't tell its depth shows `Output` at the same rate, also in green.
+- **A station plays on:** where its connection breaks or its server ends it after it was still sending sound at ten seconds, it is asked for anew, without a place to go on from, as some stations' servers refuse one. A file played by itself whose server tells its size is no station: a break is tried once more from where it was.
+- **Steadier streaming:** the read-ahead is filled in parts of up to 16 KB, not a few bytes at each read, and the output's rate is read again without holding up the sound.
+- **Play where Android refuses the audio,** as while another app holds it, answers a controller that it failed, not that there is nothing to play.
+- **A .local name:** a command that asks for the device by its name on the local network, as `phone.local`, is answered.
+- **The queue's own address** has no description of its own, as at a speaker: its tracks have theirs.
+- **Songs, not tracks:** the library counts songs, as `1,234 songs · 98 albums`, and a failure says `Couldn't find`, `Couldn't connect to`, `The song is gone` or `Couldn't read that song`.
+- **A track taken out of the queue while stopped** takes its place in it along: the same song further on starts at its beginning.
 
 ## 3.5 - December 2026
 

@@ -59,7 +59,7 @@ internal fun rateDue(now: Long, at: Long) = now - at >= RATE_EVERY_MS
 
 /**
  * What plays: the source's format, the rate the output behind it runs at (0: unknown), and whether that is the
- * direct output.
+ * direct output with the track on it as it is: bit-perfect (untouched).
  */
 class Playing(val codec: String, val rate: Int, val bits: Int, val channels: Int, val outputRate: Int, val direct: Boolean)
 
@@ -131,8 +131,11 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
         }
     }
 
-    /** Queues a pause when Android warns it may reroute sound to the speaker. */
-    fun outputGoing() = soon { pauseNow() }
+    /**
+     * Queues a pause where the sound moves to another output: Android warns it may go to the speaker, or a device came
+     * that it goes to (PlayerService.newOutput).
+     */
+    fun outputMoves() = soon { pauseNow() }
 
     // What is set to play and the queue are kept in a file of the app's own, so they are there again the next time the
     // app starts, as a speaker has its queue after a power cut: the tracks, the place of the one that played, shuffle
@@ -456,7 +459,9 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
         halt()
         synchronized(lock) {
             transport = uri
-            transportMeta = meta
+            // The queue's has none, as a speaker's: its tracks have theirs. An address keeps the controller's, which
+            // SoDeck reads back for a station.
+            transportMeta = if (uri == queueUri) "" else meta
             sync()
         }
         failure = null
@@ -503,7 +508,7 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
 
     /** Reads again what the output runs at, for the screen as it comes to the front; a resume does so itself. */
     fun reread() {
-        if (synchronized(lock) { worker?.reread() } == true) changed()
+        if (synchronized(lock) { worker }?.reread() == true) changed()
     }
 
     fun stop() = inTurn { stopNow() }
@@ -662,7 +667,14 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
             loaded to (loaded && worker != null && state != PlayState.PAUSED && !queue.atLast)
         }
         if (loaded) halt() // First: a track that ends meanwhile would move the queue on
-        val removed = synchronized(lock) { queue.remove(place).also { sync() } }
+        val removed = synchronized(lock) {
+            // Stopped, its place in the track goes with it, not to the same song further on.
+            if (queued && state == PlayState.STOPPED && place == queue.index) {
+                restUri = ""
+                restMs = 0
+            }
+            queue.remove(place).also { sync() }
+        }
         keep()
         if (removed && goesOn) playNow() else changed()
         return removed
@@ -765,6 +777,7 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
         private var outBits = 0
         private var outChannels = 0
         private var openedFor: OpenedFor? = null // What out was opened for
+        private var exact = false // The track reaches out as it is: on the direct output, bit-perfect (untouched)
         private var baseMs = 0L // Where in the track the output last started from
         private var writtenBytes = 0L
         private val writtenMs: Long
@@ -814,26 +827,36 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
         }
 
         fun goOn() { // Not resume: Thread has a final one, and Android refuses a class that overrides it
+            val route = audio.outputRoute() // Asked of Android's audio service before the gate, as the player waits on it
             synchronized(gate) {
                 if (!paused || quit) return
                 paused = false
-                if (out != null && seekable && source?.canSeek == true && !between) {
-                    // The output still holds what was written before the pause, which would play before any silence:
+                val o = out
+                val seekPending = seekTo >= 0 || seeking || pendingPositionMs >= 0
+                if (o != null && seekable && !between &&
+                    (seekPending || source?.canSeek == true && resync(o, route).ms > 0 && seek(positionMs()))
+                ) {
+                    // A seek already asked for starts the output when its first playable samples are ready.
+                    // The output still holds what was written before the pause, which would play before the silence:
                     // it is dropped, and the track is read again from where it was heard, as for a seek. The sound
-                    // starts, behind its silence, with the first sample of that (see sample).
-                    if (seekTo < 0 && !seeking) seek(positionMs()) // A controller's pending or in-flight seek wins.
+                    // starts, behind its silence, with the first sample of that (see sample). Without silence, as on
+                    // a DAC at the same rate, the output plays on with what it holds, as at a track that can't be
+                    // sought in: nothing is read again.
                     this@Player.state = PlayState.PLAYING
                     gate.notifyAll()
                     return
                 }
-                out?.let {
-                    it.start()
-                    since = SystemClock.elapsedRealtime()
-                    this@Player.state = PlayState.PLAYING
-                    reread()
-                } ?: run { this@Player.state = PlayState.LOADING }
+                if (o == null) {
+                    this@Player.state = PlayState.LOADING
+                    gate.notifyAll()
+                    return
+                }
+                o.start()
+                since = SystemClock.elapsedRealtime()
+                this@Player.state = PlayState.PLAYING
                 gate.notifyAll()
             }
+            reread()
         }
 
         /**
@@ -841,17 +864,16 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
          * codec set to another rate. True when it has. Not by a thread told to quit, as one a stop gave up waiting for:
          * what it read would go to the track after it.
          */
-        fun reread(): Boolean {
-            synchronized(gate) {
-                if (quit) return false
-                val o = out ?: return false
-                val p = playing ?: return false
-                val rate = o.outputRate
-                val direct = o.direct
-                if (rate == p.outputRate && direct == p.direct) return false
-                playing = Playing(p.codec, p.rate, p.bits, p.channels, rate, direct)
-                return true
-            }
+        fun reread(): Boolean = synchronized(gate) {
+            if (quit) return false
+            val o = out ?: return false
+            val p = playing ?: return false
+            // shut() may free the native stream as soon as the gate is let go.
+            val rate = o.outputRate
+            val direct = exact && o.direct
+            if (rate == p.outputRate && direct == p.direct) return false
+            playing = Playing(p.codec, p.rate, p.bits, p.channels, rate, direct)
+            true
         }
 
         fun seek(ms: Long): Boolean {
@@ -1040,10 +1062,13 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
             // A library file where it is; one on the network with the read-ahead as set now: a new choice counts from
             // this track on. A music service's track from SoDeck with the highest rate the output takes now, which
             // SoDeck chooses its quality by (outputMaxRate); above 96 kHz, up to twice the bytes a second, with twice
-            // the read-ahead: as many seconds of it.
+            // the read-ahead: as many seconds of it. A station is an address of its own without a length: the queue
+            // holds songs.
             val s = if (localTrack(url)) FileSource(context, url) else {
                 val rate = if (deckService(url)) outputMaxRate(audio) else null
-                HttpSource(url, ReadAhead.get(context) * 1024 * (if ((rate ?: 0) > 96_000) 2 else 1), rate)
+                HttpSource(url, ReadAhead.get(context) * 1024 * (if ((rate ?: 0) > 96_000) 2 else 1), rate) {
+                    !queued && durationMs <= 0
+                }
             }
             source = s
             if (quit) return false
@@ -1203,11 +1228,11 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
                 if (encoding == PARSER_24BIT) encoding = AudioFormat.ENCODING_PCM_24BIT_PACKED
                 if (encoding == PARSER_32BIT) encoding = AudioFormat.ENCODING_PCM_32BIT
                 if (encoding !in PLAYABLE) throw IllegalStateException("sample encoding $encoding")
-                sourceBits = bitsOf(encoding)
-                spare.only(rate, sourceBits, channels)
+                sourceBits = sourceBitsOf(encoding)
+                spare.only(rate, bitsOf(encoding), channels)
                 return
             }
-            if (mime == MediaFormat.MIMETYPE_AUDIO_FLAC) sourceBits = flacBits(f) ?: 16
+            if (mime == MediaFormat.MIMETYPE_AUDIO_FLAC) sourceBits = flacBits(f) ?: 0
             // An output held for another format closes now: Android lets go of it while the first samples are made.
             // Not for AAC: its decoder can put out another rate or channel count than the file names.
             if (mime != MediaFormat.MIMETYPE_AUDIO_AAC) spare.only(rate, if (sourceBits > 16) 24 else 16, channels)
@@ -1343,12 +1368,12 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
                     if (!quit && seekTo < 0 && o != null && !paused && since == 0L) {
                         o.start()
                         since = SystemClock.elapsedRealtime()
-                        reread() // The headphones' codec may have changed while the output was halted.
                         lead = resync(o, route)
                         baseMs = startMs - lead.ms
                     }
                     if (seekTo < 0) pendingPositionMs = -1
                 }
+                if (lead != null) reread() // The headphones' codec may have changed while the output was halted.
                 silence(lead)
             }
             if (encoding == AudioFormat.ENCODING_PCM_FLOAT || encoding == AudioFormat.ENCODING_PCM_32BIT) {
@@ -1425,11 +1450,16 @@ class Player(private val context: Context, id: String, private val tell: (Long) 
             }
             val name = if (mime == MediaFormat.MIMETYPE_AUDIO_RAW) containerName(parser!!.parserName) else codecName(mime)
             // What reaches the output: a decoder that hands out 16-bit for a deeper source has cut it down already.
-            val sound = Playing(name, rate, minOf(sourceBits, bits).coerceAtLeast(16), channels, o.outputRate, o.direct)
+            val depth = minOf(sourceBits, bits).coerceAtLeast(16)
+            // Direct where it also reaches it as it is: a lossy track, or one cut down, plays on the direct output all
+            // the same, but isn't bit-perfect.
+            val whole = untouched(mime, sourceBits, bits)
+            val sound = Playing(name, rate, depth, channels, o.outputRate, whole && o.direct)
             var lead: Lead? = null
             synchronized(gate) {
                 out = o // Also when the thread was told to quit meanwhile: it still has to let go of it
                 openedFor = format
+                exact = whole
                 if (quit) return // Paused by then, and to stay so
                 playing = sound
                 // What the output still holds of the track before plays first.
@@ -1586,6 +1616,22 @@ private fun bitsOf(encoding: Int) = when (encoding) {
     else -> 16
 }
 
+/** The depth of a file's plain samples in [encoding]: 32 for float and 32-bit, which go out as 24. */
+private fun sourceBitsOf(encoding: Int) = when (encoding) {
+    AudioFormat.ENCODING_PCM_16BIT -> 16
+    AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+    else -> 32
+}
+
+/**
+ * Whether a track of [mime] and [sourceBits] reaches an output of [bits] as it is, bit-perfect where that output is
+ * the direct one: plain samples or FLAC, whose depth the file tells, no deeper than the output. A lossy track never
+ * does, nor one of more than 24 bits: packed to 24, it is cut.
+ */
+internal fun untouched(mime: String, sourceBits: Int, bits: Int) =
+    (mime == MediaFormat.MIMETYPE_AUDIO_RAW || mime == MediaFormat.MIMETYPE_AUDIO_FLAC) &&
+        sourceBits in 1..minOf(bits, 24)
+
 /** The bytes of one frame of [channels] in [encoding]: two for 16-bit, three for packed 24-bit, four otherwise. */
 private fun frameBytes(channels: Int, encoding: Int) = channels * when (encoding) {
     AudioFormat.ENCODING_PCM_16BIT -> 2
@@ -1719,6 +1765,10 @@ internal fun widen(from: ByteBuffer, offset: Int, length: Int, to: ByteBuffer) {
         to.put(3 * i + 2, from.get(offset + 2 * i + 1))
     }
 }
+
+/** How long a station plays since it was opened before a break opens it again (HttpSource); a test sets it lower. */
+@Volatile
+internal var stationRetryMs = 10_000L
 
 /** The name SoPlay's requests go out under. */
 internal const val AGENT = "SoPlay/${BuildConfig.VERSION_NAME}"
@@ -1883,13 +1933,18 @@ internal class FileSource(context: Context, uri: String) : Source {
  * The file over HTTP, as the parser reads it, fetched ahead of it: a thread of its own keeps up to [capacity] bytes
  * waiting, so a pause in the network isn't heard until those have played. A seek to a place that is waiting already
  * costs nothing; one elsewhere asks the server for the file from there, as a range. A fetch the network drops is
- * tried once more from where it was. [rate], the highest the output takes, is told SoDeck at each fetch, where given
- * (X-Deck-Rate): the same for all of the track's, as another quality would be another file.
+ * tried once more from where it was. A station ([live], and the server gives no length) is opened again as it plays
+ * now if it was still sending sound [stationRetryMs] after it opened. It is asked for without a range.
+ * [rate], the highest the output takes, is told SoDeck at each fetch, where given (X-Deck-Rate): the same for all of
+ * the track's, as another quality would be another file.
  */
-internal class HttpSource(private val url: String, capacity: Int, private val rate: Int? = null) : Source {
+internal class HttpSource(
+    private val url: String, capacity: Int, private val rate: Int? = null, private val live: () -> Boolean = { false },
+) : Source {
     @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Java's Object, for wait and notifyAll: Any has neither.
     private val lock = Object()
     private val ring = ByteArray(capacity)
+    private val room = (capacity / 4).coerceIn(1, 16 * 1024) // Free before the fetch is woken: not at each small read
     private var head = 0 // Where in ring the next byte to hand over is
     private var count = 0 // Bytes waiting
     private var at = 0L // The place in the file of the next byte to hand over
@@ -1924,10 +1979,15 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
     private fun run(from: Long, mine: Int) {
         var place = from
         var tries = 0
+        var opened = 0L // When a station's fetch was answered; 0 before, and as it is opened again
+        var lastData = -1L
+        var again = false // A station opened again: from its start, as it plays now
         var stream: InputStream? = null
         var own: HttpURLConnection? = null
         val chunk = ByteArray(16 * 1024)
         val signature = ByteArray(4)
+        fun station() = opened > 0 && live() && synchronized(lock) { size < 0 }
+        fun ran() = lastData >= opened && lastData - opened >= stationRetryMs
         try {
             while (true) {
                 try {
@@ -1942,7 +2002,7 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
                             c.connectTimeout = 10_000
                             c.readTimeout = 15_000
                             c.setRequestProperty("Accept-Encoding", "identity") // As it is: a packed reply's length isn't the file's
-                            if (place > 0) c.setRequestProperty("Range", "bytes=$place-")
+                            if (place > 0 && !again) c.setRequestProperty("Range", "bytes=$place-")
                             if (hop++ == 0) rate?.let { c.setRequestProperty("X-Deck-Rate", it.toString()) } // SoDeck's alone
                         }
                         val code = c.responseCode
@@ -1951,10 +2011,13 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
                         // or the first tells, from its start, read up to there and let go; a station, whose size
                         // neither tells, as it plays now, its start doesn't come again: on from what it sends.
                         val anew = code == HttpURLConnection.HTTP_OK && place > 0
-                        val whole = anew && (length >= 0 || synchronized(lock) { size >= 0 })
+                        val whole = !again && anew && (length >= 0 || synchronized(lock) { size >= 0 })
                         // Not a WAV stream's: its samples go on cut at the wrong byte, which is noise as loud as it gets.
                         if (anew && !whole && wav) throw IOException("WAV stream from its start again")
-                        val total = streamSize(code, c.getHeaderField("Content-Range"), length, if (anew) 0 else place)
+                        val total = streamSize(code, c.getHeaderField("Content-Range"), length, if (again || anew) 0 else place)
+                        if (again && (code != HttpURLConnection.HTTP_OK || total >= 0)) {
+                            throw IOException("Station didn't return a live stream")
+                        }
                         synchronized(lock) {
                             if (mine != turn || closed) return
                             if (size >= 0 && total >= 0 && size != total) throw IOException("Stream size changed")
@@ -1964,9 +2027,16 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
                             answered = true
                             lock.notifyAll()
                         }
+                        opened = SystemClock.elapsedRealtime()
+                        again = false
                         stream = c.inputStream.also { if (whole) it.skipNBytes(place) }
                     }
                     val n = stream!!.read(chunk)
+                    if (n > 0) {
+                        lastData = SystemClock.elapsedRealtime()
+                    } else if (n < 0 && !wav && ran() && station()) {
+                        throw IOException("Station closed")
+                    }
                     synchronized(lock) {
                         if (mine != turn || closed) return
                         if (n < 0) {
@@ -1984,7 +2054,8 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
                         }
                         var put = 0
                         while (put < n) {
-                            while (count == ring.size && mine == turn && !closed) lock.wait() // Full: until some is taken
+                            // Full: until a good part is taken (room), not a few bytes at each of the parser's reads
+                            while (ring.size - count < minOf(room, n - put) && mine == turn && !closed) lock.wait()
                             if (mine != turn || closed) return
                             val tail = (head + count) % ring.size
                             val k = minOf(n - put, ring.size - count, ring.size - tail)
@@ -1999,9 +2070,15 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
                 } catch (e: IOException) {
                     own?.disconnect()
                     stream = null
+                    // A station opens again where it ran long enough, from its start; a file is tried once more.
+                    val station = again || station()
+                    val ends = if (station) wav || !ran() else ++tries > 1
+                    opened = 0
+                    lastData = -1
+                    again = station
                     synchronized(lock) {
                         if (mine != turn || closed) return
-                        if (++tries > 1) {
+                        if (ends) {
                             failed = HttpFailure(own?.url?.host.orEmpty(), e)
                             answered = true
                             lock.notifyAll()
@@ -2036,10 +2113,11 @@ internal class HttpSource(private val url: String, capacity: Int, private val ra
             }
             val k = minOf(length, count, ring.size - head)
             System.arraycopy(ring, head, buffer, offset, k)
+            val free = ring.size - count
             head = (head + k) % ring.size
             count -= k
             at += k
-            lock.notifyAll() // Room for the fetch
+            if (free < room && free + k >= room) lock.notifyAll() // Room for the fetch, as it waits for
             return k
         }
     }

@@ -1,6 +1,7 @@
 package nl.stouthart.soplay
 
 import android.content.Context
+import android.media.AudioManager
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -124,5 +125,30 @@ class RoomTest {
         assertEquals("Set", buttons())
         send("SetAVTransportURI", "CurrentURI" to "http://stream.example.com/live", "CurrentURIMetaData" to "")
         assertEquals("Set, Stop, Pause, Play", buttons())
+    }
+
+    /**
+     * A Play Android refuses the audio for, as while another app holds it, is an action that failed (501); one with
+     * nothing to play is one the room can't take now (701), as a speaker answers.
+     */
+    @Test(timeout = 20_000)
+    fun aPlayAndroidRefusesFailedWhereNothingToPlayIsNotAvailable() {
+        fun play() = speaker.handle(Call("AVTransport", "Play", "<Speed>1</Speed>")).error
+        assertEquals(701, play())
+        add("a")
+        send("SetAVTransportURI", "CurrentURI" to player.queueUri, "CurrentURIMetaData" to "")
+        context.getSystemService(AudioManager::class.java).refuses = true
+        assertEquals(501, play())
+        assertEquals(PlayState.STOPPED, player.state)
+    }
+
+    /** The queue set to play has no description of its own, as at a speaker; an address keeps the one it came with. */
+    @Test(timeout = 20_000)
+    fun theQueueHasNoDescriptionAndAStationKeepsItsOwn() {
+        val station = "<DIDL-Lite><item><dc:title>Radio</dc:title></item></DIDL-Lite>"
+        send("SetAVTransportURI", "CurrentURI" to player.queueUri, "CurrentURIMetaData" to station)
+        assertEquals("", send("GetMediaInfo").getValue("CurrentURIMetaData"))
+        send("SetAVTransportURI", "CurrentURI" to "http://stream.example.com/live", "CurrentURIMetaData" to station)
+        assertEquals(station, send("GetMediaInfo").getValue("CurrentURIMetaData"))
     }
 }
